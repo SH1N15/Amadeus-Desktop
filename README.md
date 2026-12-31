@@ -44,7 +44,12 @@
 ## 快速开始
 
 1. 在 Windows x64 上安装 [Node.js 24](https://nodejs.org/)（最低 22.12），保留默认 npm 选项。
-2. 克隆或下载解压本仓库，双击 **`启动公开版.bat`**（或命令行运行 `npm ci && npm start`）。首次按 **Y** 安装依赖，之后直接双击启动。
+2. 克隆或下载解压本仓库，在目录中安装依赖并创建标准 Windows 应用快捷方式（无需 `.bat` 黑框启动）：
+   ```powershell
+   npm ci
+   npm run shortcut
+   ```
+   之后即可直接从 **桌面图标** 或 **开始菜单搜索 `Amadeus Desktop`** 无黑框启动，也支持右键固定到任务栏（首次懒得敲命令也可运行一次 `启动公开版.bat` 自动完成安装与快捷方式创建）。
 3. 打开 **设置 → 模型与服务**：
    - **主对话**：填入 DeepSeek 或任意 OpenAI 兼容服务的 API Key、地址与模型名；
    - **语音合成 · Fish Audio**：填入 Fish Audio API Key、接口地址与获授权的声线 ID，选 `s2.1-pro-free` 或 `s3-pro-free`；

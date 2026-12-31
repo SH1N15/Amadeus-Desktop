@@ -1,5 +1,7 @@
 'use strict';
 // Desktop Pet window geometry, system tray, global shortcuts & cursor polling.
+const fs = require('node:fs');
+const path = require('node:path');
 const zlib = require('node:zlib');
 
 const PET_BASE_WIDTH = 260;
@@ -694,7 +696,10 @@ function createPetManager({
     if (testing) return;
     if (!tray) {
       try {
-        const icon = nativeImage.createFromBuffer(buildTrayIconPng(32));
+        const iconPath = path.join(__dirname, '..', 'assets', 'icon.png');
+        let icon = fs.existsSync(iconPath) ? nativeImage.createFromPath(iconPath) : null;
+        if (!icon || icon.isEmpty()) icon = nativeImage.createFromBuffer(buildTrayIconPng(32));
+        else icon = icon.resize({ width: 32, height: 32, quality: 'best' });
         tray = new Tray(icon);
         tray.setToolTip('Amadeus Desktop');
         tray.on('click', () => triggerQuickInput());

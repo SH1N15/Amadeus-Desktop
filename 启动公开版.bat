@@ -35,6 +35,7 @@ if errorlevel 1 goto failure
 echo [3/3] 正在检查运行环境、角色卡和场景...
 node.exe scripts\doctor.cjs
 if errorlevel 1 goto failure
+node.exe scripts\create-shortcut.cjs >nul 2>&1
 :launch
 if /i "%~1"=="--check" goto check
 start "" "%~dp0%APP%" .

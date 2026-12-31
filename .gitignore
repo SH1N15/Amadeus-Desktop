@@ -26,6 +26,8 @@
 !/config/voice.md
 !/assets/
 /assets/*
+!/assets/icon.png
+!/assets/icon.ico
 !/assets/scenes/
 /assets/scenes/*
 !/assets/scenes/catalog.json

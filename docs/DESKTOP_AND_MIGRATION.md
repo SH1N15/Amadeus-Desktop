@@ -62,13 +62,14 @@ assets/outfit-previews/
 
 ## 二、新电脑 3 步快速导入流程
 
-1. **拉取代码并安装依赖**
+1. **拉取代码、安装依赖并创建桌面/开始菜单图标**
    ```powershell
    git clone https://github.com/SH1N15/Amadeus-Desktop.git
    cd Amadeus-Desktop
    npm ci
+   npm run shortcut
    ```
-   （或直接双击 `启动公开版.bat` 按 `Y` 自动安装。）
+   之后直接通过 **桌面图标** 或 **开始菜单 `Amadeus Desktop`** 无黑框启动，并可右键固定到任务栏。
 2. **拷贝本地私密素材**
    把上面备份的 `assets/live2d/`、`vendor/`（以及可选的 `assets/outfit-previews/`）原路径粘贴到 `Amadeus-Desktop/` 目录下。
 3. **自检与启动**

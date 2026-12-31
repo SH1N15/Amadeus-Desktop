@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, session, screen } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, screen, nativeImage } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
@@ -41,6 +41,22 @@ const asr = require('./asr');
 const { looksChineseText, fixStraySimplified } = require('./jp');
 
 const APP_ROOT = path.resolve(__dirname, '..');
+let cachedAppIcon = null;
+function getAppIcon() {
+  if (cachedAppIcon !== null) return cachedAppIcon || undefined;
+  for (const rel of ['assets/icon.ico', 'assets/icon.png']) {
+    const p = path.join(APP_ROOT, rel);
+    if (fs.existsSync(p)) {
+      const img = nativeImage.createFromPath(p);
+      if (img && !img.isEmpty()) {
+        cachedAppIcon = img;
+        return img;
+      }
+    }
+  }
+  cachedAppIcon = false;
+  return undefined;
+}
 const {EpisodeStore} = require('./episodeStore');
 const {snapshot} = require('./episodeSource');
 const archive = new EpisodeStore(app.getPath('userData'), llm);
@@ -546,6 +562,7 @@ function createWindow(mode = 'theater') {
       minHeight: b.height,
       maxHeight: b.height,
       title: 'Amadeus Desktop',
+      icon: getAppIcon(),
       show: false,
       transparent: true,
       frame: false,
@@ -603,6 +620,7 @@ function createWindow(mode = 'theater') {
       minWidth: 1020,
       minHeight: 660,
       title: 'Amadeus Desktop',
+      icon: getAppIcon(),
       show: !app.commandLine.hasSwitch('community-test'),
       backgroundColor: '#0b0c0e',
       webPreferences: {

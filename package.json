@@ -8,6 +8,8 @@
   "main": "main/main.js",
   "scripts": {
     "start": "electron .",
+    "shortcut": "node scripts/create-shortcut.cjs",
+    "icon": "node scripts/build-icon.cjs",
     "test": "node --test scripts/core.test.cjs scripts/pet.test.cjs scripts/performance.test.cjs scripts/rig.test.cjs && node scripts/desktop.cjs",
     "performance": "node scripts/performance.cjs",
     "rig": "node scripts/rig.cjs",

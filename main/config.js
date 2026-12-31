@@ -85,7 +85,7 @@ const DEFAULTS = {
     pet_window_awareness: true,
     pet_x: -1,
     pet_y: -1,
-    pet_scale: 1.0,
+    pet_scale: 1.45,
     shortcut_pet_mode: 'Alt+Shift+P',
     shortcut_toggle_visible: 'Alt+Shift+H',
     shortcut_pet_input: 'Alt+Shift+S',

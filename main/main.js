@@ -528,7 +528,7 @@ function zoomPet(dir) {
   }
   clearTimeout(petZoomUnlockTimer);
   petTargetScale = dir === 'reset'
-    ? 1.0
+    ? petManagerMod.PET_DEFAULT_SCALE
     : petManagerMod.clampScale(petTargetScale * (dir === 'in' ? 1.10 : 0.91));
   stepPetZoom();
   if (!petZoomAnimTimer && Math.abs(petTargetScale - petCurrentScale) >= 0.008) {
@@ -548,7 +548,7 @@ function createWindow(mode = 'theater', opts = {}) {
       workArea,
       savedX: resetBounds ? -1 : Number(ui.pet_x),
       savedY: resetBounds ? -1 : Number(ui.pet_y),
-      scale: resetBounds ? 1.0 : Number(ui.pet_scale || 1.0),
+      scale: resetBounds ? petManagerMod.PET_DEFAULT_SCALE : Number(ui.pet_scale || petManagerMod.PET_DEFAULT_SCALE),
     });
     petCurrentScale = b.scale;
     petTargetScale = b.scale;
@@ -756,7 +756,7 @@ app.whenReady().then(async () => {
     switchMode,
     resetPetBounds: async () => {
       const wa = screen.getPrimaryDisplay().workArea;
-      const b = petManagerMod.computePetBounds({ workArea: wa, savedX: -1, savedY: -1, scale: 1.0 });
+      const b = petManagerMod.computePetBounds({ workArea: wa, savedX: -1, savedY: -1, scale: petManagerMod.PET_DEFAULT_SCALE });
       if (win && !win.isDestroyed() && currentMode === 'pet') setPetBoundsLocked(win, b);
       await config.save({ ui: { pet_x: b.x, pet_y: b.y, pet_scale: b.scale } });
     },

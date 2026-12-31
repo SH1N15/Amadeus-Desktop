@@ -6,6 +6,7 @@ const zlib = require('node:zlib');
 
 const PET_BASE_WIDTH = 260;
 const PET_BASE_HEIGHT = 360;
+const PET_DEFAULT_SCALE = 1.45;
 const PET_SCALE_MIN = 0.35;
 const PET_SCALE_MAX = 5.0;
 const GAZE_RADIUS = 520;
@@ -496,7 +497,7 @@ function createPetManager({
             { label: '放大 (+10%)', click: () => zoomPet?.('in') },
             { label: '缩小 (-10%)', click: () => zoomPet?.('out') },
             { type: 'separator' },
-            { label: '恢复默认 (100%)', click: () => zoomPet?.('reset') },
+            { label: '恢复默认尺寸', click: () => zoomPet?.('reset') },
           ],
         },
         {
@@ -511,7 +512,7 @@ function createPetManager({
               return;
             }
             const wa = screen.getPrimaryDisplay().workArea;
-            const b = computePetBounds({ workArea: wa, savedX: -1, savedY: -1, scale: 1.0 });
+            const b = computePetBounds({ workArea: wa, savedX: -1, savedY: -1, scale: PET_DEFAULT_SCALE });
             const w = getWin();
             if (w && !w.isDestroyed()) w.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
             await config.save({ ui: { pet_x: b.x, pet_y: b.y, pet_scale: b.scale } });
@@ -827,6 +828,7 @@ function createPetManager({
 module.exports = {
   PET_BASE_WIDTH,
   PET_BASE_HEIGHT,
+  PET_DEFAULT_SCALE,
   PET_SCALE_MIN,
   PET_SCALE_MAX,
   PET_EXTRA_ZOOM_MAX,

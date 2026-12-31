@@ -464,6 +464,17 @@ function createPetManager({
             refreshTray();
           },
         },
+        {
+          label: '省电模式（待机降帧）',
+          type: 'checkbox',
+          checked: Boolean(ui.pet_power_save),
+          click: async (item) => {
+            const on = Boolean(item.checked);
+            await config.save({ ui: { pet_power_save: on } });
+            send('pet:command', { action: 'power-save', enabled: on });
+            refreshTray();
+          },
+        },
         ...(typeof setAutoStartPet === 'function' ? [{
           label: '开机自动启动（桌面模式）',
           type: 'checkbox',

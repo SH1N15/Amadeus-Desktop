@@ -41,6 +41,9 @@ body.pet-mode #l2d {
   cursor: default;
   filter: drop-shadow(0 5px 12px rgba(42, 28, 26, .22)) !important;
 }
+body.pet-mode.pet-power-save #l2d {
+  filter: none !important;
+}
 
 /* ── 右下侧极简 4 颗暖白磨砂微圆珠（✥ 独立拖动 / 🎤 / 👁 / 💬；待机完全隐身，悬停轻柔淡出） ── */
 #petToolbar {

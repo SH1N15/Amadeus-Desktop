@@ -298,12 +298,14 @@ window.StageL2D = (() => {
 
     new ResizeObserver(() => {
       if (!state.app) return;
+      state.lastActiveAt = performance.now();
       state.app.resize();
       if (!state.camTween) applyCameraImmediate();
       try { state.app.render(); } catch (_) {}
     }).observe(holderEl);
 
     bindPointerEvents(canvasEl);
+    setPowerSave(Boolean(opts.powerSave));
 
     state.app.ticker.add(() => tick());
     const initOutfit = opts.outfit || (charL2d && charL2d.default_outfit) || 'normal';
@@ -685,6 +687,7 @@ window.StageL2D = (() => {
   }
 
   function setSpeaking(on, emotionTag, opts = {}) {
+    state.lastActiveAt = performance.now();
     const wasSpeaking = state.speaking;
     const continuing = wasSpeaking || Boolean(opts.continuation);
     state.speaking = !!on;
@@ -764,8 +767,32 @@ window.StageL2D = (() => {
     return 1.0;
   }
 
+  function syncTickerFps(nowMs) {
+    if (!state.app?.ticker) return;
+    let target = 0;
+    if (state.powerSave) {
+      const active = state.speaking || Boolean(state.camTween) ||
+        (nowMs - (state.lastActiveAt || 0) < 2000) ||
+        (nowMs - (state.pointerAt || 0) < 1400);
+      target = active ? 45 : 24;
+    }
+    if (state.appliedMaxFps !== target) {
+      state.appliedMaxFps = target;
+      state.app.ticker.maxFPS = target;
+    }
+  }
+
+  function setPowerSave(enabled) {
+    state.powerSave = Boolean(enabled);
+    if (typeof document !== 'undefined' && document.body) {
+      document.body.classList.toggle('pet-power-save', state.powerSave);
+    }
+    syncTickerFps(performance.now());
+  }
+
   function tick() {
     const nowMs = performance.now();
+    syncTickerFps(nowMs);
     const dtSec = clamp((nowMs - state.lastTickMs) / 1000, 0.001, 0.05);
     state.lastTickMs = nowMs;
 
@@ -1265,6 +1292,7 @@ window.StageL2D = (() => {
 
   function triggerPetReaction(emoTag) {
     const nowMs = performance.now();
+    state.lastActiveAt = nowMs;
     applyEmotionTag(emoTag || 'shy', { fromSpeech: true });
     triggerBlink(nowMs);
     if (state.actor) {
@@ -1369,6 +1397,7 @@ window.StageL2D = (() => {
     setCamera,
     setArms,
     setMouseEnabled,
+    setPowerSave,
     setExternalPointer,
     setPetExtraZoom,
     getPetHitInfo,

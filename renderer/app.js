@@ -2213,6 +2213,8 @@
     syncAmbientUi();
     if ($('cfgPetTop')) $('cfgPetTop').checked = s.ui?.pet_always_on_top !== false;
     if ($('cfgPetAutoStart')) $('cfgPetAutoStart').checked = Boolean(s.ui?.pet_autostart);
+    if ($('cfgPetPowerSave')) $('cfgPetPowerSave').checked = Boolean(s.ui?.pet_power_save);
+    window.StageL2D?.setPowerSave?.(Boolean(s.ui?.pet_power_save));
     if ($('cfgPetGaze')) $('cfgPetGaze').checked = s.ui?.pet_gaze_global !== false;
     if ($('cfgPetTouch')) $('cfgPetTouch').checked = s.ui?.pet_touch_enabled !== false;
     if ($('cfgPetWindowAware')) $('cfgPetWindowAware').checked = s.ui?.pet_window_awareness !== false;
@@ -2315,6 +2317,12 @@
       if (!res?.ok) $('cfgPetAutoStart').checked = !wanted;
     });
     $('cfgPetGaze')?.addEventListener('change', () => window.amadeus2.petSetGazeGlobal($('cfgPetGaze').checked));
+    $('cfgPetPowerSave')?.addEventListener('change', () => {
+      const on = Boolean($('cfgPetPowerSave').checked);
+      if (appState.settings?.ui) appState.settings.ui.pet_power_save = on;
+      window.StageL2D?.setPowerSave?.(on);
+      saveUiPatch({ pet_power_save: on });
+    });
     $('cfgPetTouch')?.addEventListener('change', () => saveUiPatch({ pet_touch_enabled: $('cfgPetTouch').checked }));
     $('cfgPetWindowAware')?.addEventListener('change', () => saveUiPatch({ pet_window_awareness: $('cfgPetWindowAware').checked }));
     $('cfgPetProactive')?.addEventListener('change', () => saveUiPatch({ pet_proactive_minutes: Number($('cfgPetProactive').value) || 0 }));
@@ -2425,6 +2433,11 @@
         if (Number.isFinite(cmd.bottom)) document.documentElement.style.setProperty('--pet-tb-bottom', `${Math.round(cmd.bottom)}px`);
       } else if (cmd.action === 'toggle-arms') {
         $('armsToggleBtn')?.click();
+      } else if (cmd.action === 'power-save') {
+        const on = Boolean(cmd.enabled);
+        if ($('cfgPetPowerSave')) $('cfgPetPowerSave').checked = on;
+        if (appState.settings?.ui) appState.settings.ui.pet_power_save = on;
+        window.StageL2D?.setPowerSave?.(on);
       } else if (cmd.action === 'open-settings' && !isPetMode) {
         openShortcut($('settingsBtn'));
         if (cmd.page) openPreference(cmd.page, true);
@@ -2913,6 +2926,7 @@
               (modelKeys.includes(character.live2d.default_outfit) ? character.live2d.default_outfit : modelKeys[0]),
             camera: isPetMode ? 'pet' : appState.camera,
             petMode: isPetMode,
+            powerSave: Boolean(ui.pet_power_save),
             parameterActing: $('parameterActing').checked,
             getMouthLevel: () => timeline.getLevel(),
             onArmsChange: syncArmsUi,

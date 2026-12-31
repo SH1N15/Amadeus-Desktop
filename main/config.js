@@ -77,6 +77,7 @@ const DEFAULTS = {
     bgm_mode: 'order',
     pet_always_on_top: true,
     pet_autostart: false,
+    pet_power_save: false,
     pet_gaze_global: true,
     pet_touch_enabled: true,
     pet_proactive_minutes: 45,

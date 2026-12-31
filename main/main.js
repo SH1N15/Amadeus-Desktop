@@ -868,7 +868,7 @@ app.whenReady().then(async () => {
           win.setAlwaysOnTop(Boolean(patch.ui.pet_always_on_top));
         }
         if (Object.hasOwn(patch.ui, 'pet_gaze_global')) petManager?.syncGazePolling();
-        if (Object.hasOwn(patch.ui, 'outfit')) petManager?.refreshTray();
+        if (Object.hasOwn(patch.ui, 'outfit') || Object.hasOwn(patch.ui, 'pet_power_save')) petManager?.refreshTray();
       }
     }).catch(() => {});
     return res;

@@ -12,6 +12,7 @@ const GAZE_RADIUS = 520;
 
 const DEFAULT_SHORTCUTS = Object.freeze({
   shortcut_pet_mode: 'Alt+Shift+P',
+  shortcut_toggle_visible: 'Alt+Shift+H',
   shortcut_pet_input: 'Alt+Shift+S',
   shortcut_pet_vision: 'Alt+Shift+A',
   shortcut_voice_input: 'Alt+Shift+V',
@@ -19,7 +20,7 @@ const DEFAULT_SHORTCUTS = Object.freeze({
   shortcut_toggle_search: 'Ctrl+Shift+S',
 });
 const SHORTCUT_KEYS = Object.freeze(Object.keys(DEFAULT_SHORTCUTS));
-const GLOBAL_SHORTCUT_KEYS = Object.freeze(['shortcut_pet_mode', 'shortcut_pet_input', 'shortcut_pet_vision', 'shortcut_voice_input']);
+const GLOBAL_SHORTCUT_KEYS = Object.freeze(['shortcut_pet_mode', 'shortcut_toggle_visible', 'shortcut_pet_input', 'shortcut_pet_vision', 'shortcut_voice_input']);
 
 const MODIFIER_MAP = Object.freeze({
   ctrl: 'Ctrl',
@@ -315,6 +316,7 @@ function createPetManager({
   setAutoStartPet,
   pregenerateVoices,
   toggleInputPill,
+  hideInputPill,
   config,
   send,
   quitApp,
@@ -325,6 +327,7 @@ function createPetManager({
   let gazeTimer = null;
   let lastCursor = { x: -99999, y: -99999 };
   let readyFallbackTimer = null;
+  let silentPending = false;
   let charRect = { left: 42, top: 96, right: 218, bottom: 360 };
   let ignoreMouse = true;
   let inHoverZone = false;
@@ -404,6 +407,7 @@ function createPetManager({
     const win = getWin();
     const visible = Boolean(win && !win.isDestroyed() && win.isVisible());
     const scMode = typeof ui.shortcut_pet_mode === 'string' ? ui.shortcut_pet_mode : DEFAULT_SHORTCUTS.shortcut_pet_mode;
+    const scToggle = typeof ui.shortcut_toggle_visible === 'string' ? ui.shortcut_toggle_visible : DEFAULT_SHORTCUTS.shortcut_toggle_visible;
     const scInput = typeof ui.shortcut_pet_input === 'string' ? ui.shortcut_pet_input : DEFAULT_SHORTCUTS.shortcut_pet_input;
     const scVision = typeof ui.shortcut_pet_vision === 'string' ? ui.shortcut_pet_vision : DEFAULT_SHORTCUTS.shortcut_pet_vision;
     const scVoice = typeof ui.shortcut_voice_input === 'string' ? ui.shortcut_voice_input : DEFAULT_SHORTCUTS.shortcut_voice_input;
@@ -415,14 +419,8 @@ function createPetManager({
         click: () => switchMode(mode === 'pet' ? 'theater' : 'pet'),
       },
       {
-        label: visible ? '隐藏窗口' : '显示窗口',
-        click: () => {
-          const w = getWin();
-          if (!w || w.isDestroyed()) return;
-          if (w.isVisible()) w.hide();
-          else { w.show(); w.focus(); }
-          refreshTray();
-        },
+        label: visible ? `隐藏助手${fmtSc(scToggle)}` : `显示助手${fmtSc(scToggle)}`,
+        click: () => toggleVisible(),
       },
       { type: 'separator' },
       {
@@ -481,6 +479,14 @@ function createPetManager({
           checked: Boolean(ui.pet_autostart),
           click: async (item) => {
             await setAutoStartPet(Boolean(item.checked));
+            refreshTray();
+          },
+        }, {
+          label: '开机静默启动（仅驻留托盘）',
+          type: 'checkbox',
+          checked: Boolean(ui.pet_autostart_silent),
+          click: async (item) => {
+            await config.save({ ui: { pet_autostart_silent: Boolean(item.checked) } });
             refreshTray();
           },
         }] : []),
@@ -546,10 +552,50 @@ function createPetManager({
     Menu.buildFromTemplate(buildContextMenuTemplate()).popup({ window: win });
   }
 
+  function showWindow({ focus = false } = {}) {
+    const w = getWin();
+    if (!w || w.isDestroyed()) return false;
+    silentPending = false;
+    clearTimeout(readyFallbackTimer);
+    if (getMode() === 'pet') {
+      if (!w.isVisible()) {
+        if (!focus && typeof w.showInactive === 'function') w.showInactive();
+        else w.show();
+      }
+      if (focus) w.focus();
+      syncGazePolling();
+      syncToolbarPosition(w);
+    } else {
+      if (!w.isVisible()) w.show();
+      if (w.isMinimized()) w.restore();
+      w.focus();
+    }
+    refreshTray();
+    return true;
+  }
+
+  function hideWindow() {
+    const w = getWin();
+    if (!w || w.isDestroyed()) return false;
+    silentPending = false;
+    hideInputPill?.();
+    stopGazePolling();
+    if (w.isVisible()) w.hide();
+    refreshTray();
+    return true;
+  }
+
+  function toggleVisible() {
+    const w = getWin();
+    if (!w || w.isDestroyed()) return false;
+    if (w.isVisible()) return hideWindow();
+    return showWindow({ focus: getMode() !== 'pet' });
+  }
+
   function triggerQuickInput() {
     const w = getWin();
     if (!w || w.isDestroyed()) return;
-    if (!w.isVisible()) w.show();
+    if (!w.isVisible()) showWindow({ focus: false });
     if (getMode() === 'pet') {
       if (typeof toggleInputPill === 'function') {
         toggleInputPill(true);
@@ -568,14 +614,14 @@ function createPetManager({
   function triggerVision() {
     const w = getWin();
     if (!w || w.isDestroyed()) return;
-    if (!w.isVisible()) w.show();
+    if (!w.isVisible()) showWindow({ focus: false });
     send('pet:command', { action: 'vision' });
   }
 
   function triggerVoiceInput() {
     const w = getWin();
     if (!w || w.isDestroyed()) return;
-    if (!w.isVisible()) w.show();
+    if (!w.isVisible()) showWindow({ focus: false });
     send('pet:command', { action: 'toggle-mic' });
   }
 
@@ -636,23 +682,41 @@ function createPetManager({
     }, 25);
   }
 
+  function prepareLaunch({ silent = false } = {}) {
+    clearTimeout(readyFallbackTimer);
+    silentPending = Boolean(silent);
+  }
+
   function scheduleReadyFallback(win) {
     clearTimeout(readyFallbackTimer);
+    // In silent autostart, keep the window hidden in the tray until explicitly summoned
+    if (silentPending) return;
+    // Wait generously (20s) so cold-boot Live2D texture loading NEVER pops up a frozen unresponsive window early
     readyFallbackTimer = setTimeout(() => {
-      if (win && !win.isDestroyed() && getMode() === 'pet' && !win.isVisible()) {
-        win.show();
+      if (win && !win.isDestroyed() && getMode() === 'pet' && !win.isVisible() && !silentPending) {
+        if (typeof win.showInactive === 'function') win.showInactive();
+        else win.show();
         syncGazePolling();
+        syncToolbarPosition(win);
+        refreshTray();
       }
-    }, 2600);
+    }, 20000);
   }
 
   function markReady() {
     clearTimeout(readyFallbackTimer);
     const w = getWin();
+    if (silentPending) {
+      // Model & renderer are now fully pre-warmed in background; stay silently in system tray
+      refreshTray();
+      return;
+    }
     if (w && !w.isDestroyed() && getMode() === 'pet' && !w.isVisible()) {
-      w.show();
+      if (typeof w.showInactive === 'function') w.showInactive();
+      else w.show();
     }
     syncGazePolling();
+    if (w && !w.isDestroyed()) syncToolbarPosition(w);
     refreshTray();
   }
 
@@ -670,6 +734,12 @@ function createPetManager({
         label: '切换桌面 / 剧场',
         accel: readSc('shortcut_pet_mode'),
         handler: () => switchMode(getMode() === 'pet' ? 'theater' : 'pet'),
+      },
+      {
+        key: 'shortcut_toggle_visible',
+        label: '隐藏 / 显示助手',
+        accel: readSc('shortcut_toggle_visible'),
+        handler: () => toggleVisible(),
       },
       {
         key: 'shortcut_pet_input',
@@ -713,7 +783,11 @@ function createPetManager({
         else icon = icon.resize({ width: 32, height: 32, quality: 'best' });
         tray = new Tray(icon);
         tray.setToolTip('Amadeus Desktop');
-        tray.on('click', () => triggerQuickInput());
+        tray.on('click', () => {
+          const w = getWin();
+          if (w && !w.isDestroyed() && !w.isVisible()) showWindow({ focus: getMode() !== 'pet' });
+          else triggerQuickInput();
+        });
         refreshTray();
       } catch (_) {}
     }
@@ -735,6 +809,10 @@ function createPetManager({
     applyGlobalShortcuts,
     refreshTray,
     popupContextMenu,
+    showWindow,
+    hideWindow,
+    toggleVisible,
+    prepareLaunch,
     syncGazePolling,
     stopGazePolling,
     syncToolbarPosition,

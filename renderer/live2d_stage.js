@@ -1398,6 +1398,7 @@ window.StageL2D = (() => {
     setArms,
     setMouseEnabled,
     setPowerSave,
+    renderNow: () => { try { state.app?.render?.(); } catch (_) {} },
     setExternalPointer,
     setPetExtraZoom,
     getPetHitInfo,

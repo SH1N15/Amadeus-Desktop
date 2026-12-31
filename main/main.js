@@ -24,8 +24,10 @@ if (!app.requestSingleInstanceLock()) {
   return;
 }
 app.on('second-instance', () => {
+  if (petManager?.showWindow?.({ focus: currentMode !== 'pet' })) return;
   const current=BrowserWindow.getAllWindows()[0];
   if(current?.isMinimized())current.restore();
+  current?.show();
   current?.focus();
 });
 const sessionBackup = require('./sessionBackup');
@@ -535,23 +537,27 @@ function zoomPet(dir) {
   return { ok: true, scale: petTargetScale };
 }
 
-function createWindow(mode = 'theater') {
+function createWindow(mode = 'theater', opts = {}) {
   const isPet = mode === 'pet';
   const ui = config.load().ui;
   let targetWin;
   if (isPet) {
     const workArea = screen.getPrimaryDisplay().workArea;
+    const resetBounds = Boolean(opts.resetBounds);
     const b = petManagerMod.computePetBounds({
       workArea,
-      savedX: Number(ui.pet_x),
-      savedY: Number(ui.pet_y),
-      scale: Number(ui.pet_scale || 1.0),
+      savedX: resetBounds ? -1 : Number(ui.pet_x),
+      savedY: resetBounds ? -1 : Number(ui.pet_y),
+      scale: resetBounds ? 1.0 : Number(ui.pet_scale || 1.0),
     });
     petCurrentScale = b.scale;
     petTargetScale = b.scale;
     petLastExtraZoom = b.extraZoom || 1.0;
     petZoomUnlocked = false;
     petLogicalSize = { width: b.width, height: b.height };
+    if (resetBounds) {
+      config.save({ ui: { pet_x: b.x, pet_y: b.y, pet_scale: b.scale } }).catch(() => {});
+    }
     targetWin = new BrowserWindow({
       x: b.x,
       y: b.y,
@@ -659,6 +665,9 @@ function createWindow(mode = 'theater') {
     }
   });
   targetWin.removeMenu();
+  if (isPet && !testing) {
+    petManager?.prepareLaunch?.({ silent: Boolean(opts.silent) });
+  }
   targetWin.loadFile(path.join(APP_ROOT, 'renderer', 'index.html'));
   if (isPet && !testing) {
     petManager?.scheduleReadyFallback(targetWin);
@@ -759,6 +768,7 @@ app.whenReady().then(async () => {
       return res;
     },
     toggleInputPill: (open) => togglePetInputWindow(open),
+    hideInputPill: () => hidePetInputWindow(),
     config,
     send,
     quitApp,
@@ -768,7 +778,8 @@ app.whenReady().then(async () => {
     process.argv.includes('--start-pet') ||
     app.commandLine.hasSwitch('start-pet')
   );
-  createWindow(startInPet ? 'pet' : 'theater');
+  const startSilent = startInPet && Boolean(config.load().ui.pet_autostart_silent);
+  createWindow(startInPet ? 'pet' : 'theater', { resetBounds: startInPet, silent: startSilent });
   petManager.initSystemIntegration();
 
   const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => {
@@ -868,7 +879,7 @@ app.whenReady().then(async () => {
           win.setAlwaysOnTop(Boolean(patch.ui.pet_always_on_top));
         }
         if (Object.hasOwn(patch.ui, 'pet_gaze_global')) petManager?.syncGazePolling();
-        if (Object.hasOwn(patch.ui, 'outfit') || Object.hasOwn(patch.ui, 'pet_power_save')) petManager?.refreshTray();
+        if (Object.hasOwn(patch.ui, 'outfit') || Object.hasOwn(patch.ui, 'pet_power_save') || Object.hasOwn(patch.ui, 'pet_autostart_silent')) petManager?.refreshTray();
       }
     }).catch(() => {});
     return res;

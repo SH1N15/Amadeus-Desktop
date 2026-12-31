@@ -202,6 +202,7 @@ test('petVoices cache directory isolates by voice+model and counts valid clips',
 
 test('normalizeShortcut canonicalizes modifiers, allows F-keys, disables on empty, and rejects bare typing keys', () => {
   assert.equal(DEFAULT_SHORTCUTS.shortcut_pet_mode, 'Alt+Shift+P');
+  assert.equal(DEFAULT_SHORTCUTS.shortcut_toggle_visible, 'Alt+Shift+H');
   assert.equal(DEFAULT_SHORTCUTS.shortcut_voice_input, 'Alt+Shift+V');
   assert.equal(normalizeShortcut('shift + alt + p'), 'Alt+Shift+P');
   assert.equal(normalizeShortcut('CommandOrControl+Shift+s'), 'Ctrl+Shift+S');

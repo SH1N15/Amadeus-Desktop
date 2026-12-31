@@ -1957,6 +1957,7 @@
   // ── 快捷键工具与同步 ──────────────────────────────────────────
   const SHORTCUT_DEFAULTS = Object.freeze({
     shortcut_pet_mode: 'Alt+Shift+P',
+    shortcut_toggle_visible: 'Alt+Shift+H',
     shortcut_pet_input: 'Alt+Shift+S',
     shortcut_pet_vision: 'Alt+Shift+A',
     shortcut_voice_input: 'Alt+Shift+V',
@@ -2018,6 +2019,7 @@
   function syncShortcutLabels(ui = appState.settings?.ui) {
     const read = (k) => (ui && typeof ui[k] === 'string' ? ui[k] : SHORTCUT_DEFAULTS[k]);
     const scMode = read('shortcut_pet_mode');
+    const scToggle = read('shortcut_toggle_visible');
     const scInput = read('shortcut_pet_input');
     const scVision = read('shortcut_pet_vision');
     const scVoice = read('shortcut_voice_input');
@@ -2048,9 +2050,10 @@
     if ($('petShortcutSummary')) {
       const parts = [
         scMode ? `${scMode} 切模式` : '',
-        scInput ? `${scInput} 唤起输入` : '',
+        scToggle ? `${scToggle} 隐显` : '',
+        scInput ? `${scInput} 输入` : '',
         scVoice ? `${scVoice} 语音` : '',
-        scVision ? `${scVision} 看看屏幕` : '',
+        scVision ? `${scVision} 看屏` : '',
       ].filter(Boolean);
       $('petShortcutSummary').textContent = parts.length ? `快捷键：${parts.join(' · ')}` : '全局桌面快捷键已全部禁用';
     }
@@ -2213,6 +2216,7 @@
     syncAmbientUi();
     if ($('cfgPetTop')) $('cfgPetTop').checked = s.ui?.pet_always_on_top !== false;
     if ($('cfgPetAutoStart')) $('cfgPetAutoStart').checked = Boolean(s.ui?.pet_autostart);
+    if ($('cfgPetAutoStartSilent')) $('cfgPetAutoStartSilent').checked = Boolean(s.ui?.pet_autostart_silent);
     if ($('cfgPetPowerSave')) $('cfgPetPowerSave').checked = Boolean(s.ui?.pet_power_save);
     window.StageL2D?.setPowerSave?.(Boolean(s.ui?.pet_power_save));
     if ($('cfgPetGaze')) $('cfgPetGaze').checked = s.ui?.pet_gaze_global !== false;
@@ -2315,6 +2319,11 @@
       const wanted = $('cfgPetAutoStart').checked;
       const res = await window.amadeus2.petSetAutoStart?.(wanted).catch(() => null);
       if (!res?.ok) $('cfgPetAutoStart').checked = !wanted;
+    });
+    $('cfgPetAutoStartSilent')?.addEventListener('change', () => {
+      const on = Boolean($('cfgPetAutoStartSilent').checked);
+      if (appState.settings?.ui) appState.settings.ui.pet_autostart_silent = on;
+      saveUiPatch({ pet_autostart_silent: on });
     });
     $('cfgPetGaze')?.addEventListener('change', () => window.amadeus2.petSetGazeGlobal($('cfgPetGaze').checked));
     $('cfgPetPowerSave')?.addEventListener('change', () => {
@@ -2982,12 +2991,12 @@
           },
         });
         window.petCtl = petCtl;
-        requestAnimationFrame(() => {
-          requestAnimationFrame(() => {
-            petCtl?.syncLayout?.();
-            window.amadeus2.petReady();
-          });
-        });
+        window.StageL2D.renderNow?.();
+        setTimeout(() => {
+          window.StageL2D.renderNow?.();
+          petCtl?.syncLayout?.();
+          window.amadeus2.petReady();
+        }, 80);
       }
 
       showReadyState(settings);

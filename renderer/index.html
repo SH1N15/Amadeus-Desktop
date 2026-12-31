@@ -590,6 +590,7 @@
         <section id="pref-pet" class="pref-page" hidden>
           <button type="button" id="prefEnterPetBtn" class="opt-btn active" style="width:100%;margin-bottom:10px;">切换到桌面模式</button>
           <label class="switch-row">开机自动启动（直接进入桌面模式）<input type="checkbox" id="cfgPetAutoStart"></label>
+          <label class="switch-row">开机静默自启动（驻留托盘，按快捷键呼出）<input type="checkbox" id="cfgPetAutoStartSilent"></label>
           <label class="switch-row">桌面窗口置顶显示<input type="checkbox" id="cfgPetTop" checked></label>
           <label class="switch-row">省电模式（待机自动降帧减负）<input type="checkbox" id="cfgPetPowerSave"></label>
           <label class="switch-row">全局鼠标眼神跟随<input type="checkbox" id="cfgPetGaze" checked></label>
@@ -621,6 +622,10 @@
           <div class="shortcut-row">
             <span>切换桌面 / 剧场</span>
             <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_pet_mode">Alt+Shift+P</button>
+          </div>
+          <div class="shortcut-row">
+            <span>隐藏 / 显示助手</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_toggle_visible">Alt+Shift+H</button>
           </div>
           <div class="shortcut-row">
             <span>呼出桌面对话输入</span>

@@ -88,9 +88,7 @@ function httpError(scope, status) {
 async function completeWith(c, messages, opts = {}, signal, onDelta) {
   if (!c.key) throw new Error('主对话引擎 API Key 未配置（请前往「设置」填写）');
   const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : STREAM_TIMEOUT;
-  const effectiveThinking = opts.effort === 'disabled'
-    ? 'disabled'
-    : (['off', 'disabled'].includes(c.thinking) ? c.thinking : (opts.effort || c.thinking));
+  const effectiveThinking = ['off', 'disabled'].includes(c.thinking) ? c.thinking : (opts.effort || c.thinking);
   opts.guard?.(messages);
   const res = await net.fetch(`${c.base}/chat/completions`, {
     redirect: 'error',
@@ -311,7 +309,6 @@ async function translateToZh(text, signal, onPartial, context = '', extraOpts = 
         temperature: 0.2,
         timeoutMs: CALL_TIMEOUT,
         useAux: true,
-        effort: 'disabled',
         retryLength: extraOpts.effort !== 'low' && overrideOpts.effort !== 'low',
         ...extraOpts,
         ...overrideOpts,
@@ -355,7 +352,6 @@ async function translateAsideToZh(text, signal, onPartial, extraOpts = {}) {
         temperature: 0.22,
         timeoutMs: CALL_TIMEOUT,
         useAux: true,
-        effort: 'disabled',
         retryLength: extraOpts.effort !== 'low' && overrideOpts.effort !== 'low',
         ...extraOpts,
         ...overrideOpts,
@@ -420,7 +416,6 @@ async function translateReplyToZh(spokenJa, asideJa, signal, onPartial, context 
         temperature: 0.22,
         timeoutMs: CALL_TIMEOUT,
         useAux: true,
-        effort: 'disabled',
         retryLength: overrideOpts.effort !== 'low',
         ...overrideOpts,
         onReset: () => { buf = ''; if (onPartial) onPartial({ zh: '', asideZh: '' }); },

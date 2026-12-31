@@ -219,7 +219,8 @@
     appState.lastZh = zh || '';
     appState.lastAside = aside || '';
     const hardFail = translationFailures.has(message);
-    const petHideRawJa = isPetMode && !appState.lastZh && !hardFail;
+    const petTimedOut = isPetMode && !appState.lastZh && !hardFail && Boolean(activeCaption?.meta.syncTimeout);
+    const petHideRawJa = isPetMode && !appState.lastZh && !hardFail && !petTimedOut;
     window.CaptionView.render({
       message,
       active: activeCaption,
@@ -227,10 +228,10 @@
       ja: petHideRawJa ? '' : appState.lastJa,
       zh: appState.lastZh,
       note: isPetMode ? '' : appState.lastAside,
-      failed: isPetMode ? hardFail : (hardFail || activeCaption?.meta.syncTimeout),
+      failed: hardFail || Boolean(activeCaption?.meta.syncTimeout),
     });
     if (isPetMode && petCtl) {
-      const hasVisible = Boolean(appState.lastZh || (hardFail && appState.lastJa));
+      const hasVisible = Boolean(appState.lastZh || ((petTimedOut || hardFail) && appState.lastJa));
       if (!hasVisible) {
         petCtl.hideBubbleNow();
       } else {

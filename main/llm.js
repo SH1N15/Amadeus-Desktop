@@ -53,11 +53,13 @@ function pickProvider(useAux) {
 // Optional provider-specific fields must not leak into generic requests.
 function thinkingParam(mode,c) {
   if (!mode || mode==='off' || mode==='none') return {};
-  if (new URL(c.base).origin === 'https://api.deepseek.com') {
-    if (mode==='disabled') return {thinking:{type:'disabled'}};
+  const isDsOrigin = new URL(c.base).origin === 'https://api.deepseek.com';
+  if (mode==='disabled') {
+    return (isDsOrigin || /deepseek/i.test(String(c.model || ''))) ? {thinking:{type:'disabled'}} : {};
+  }
+  if (isDsOrigin) {
     return {reasoning_effort:mode==='minimal'?'low':mode};
   }
-  if (mode==='disabled') return {};
   return {reasoning_effort:({minimal:'minimal',low:'low',high:'medium',max:'high'})[mode]||'low'};
 }
 
@@ -86,7 +88,9 @@ function httpError(scope, status) {
 async function completeWith(c, messages, opts = {}, signal, onDelta) {
   if (!c.key) throw new Error('主对话引擎 API Key 未配置（请前往「设置」填写）');
   const timeoutMs = Number.isFinite(opts.timeoutMs) ? opts.timeoutMs : STREAM_TIMEOUT;
-  const effectiveThinking = ['off', 'disabled'].includes(c.thinking) ? c.thinking : (opts.effort || c.thinking);
+  const effectiveThinking = opts.effort === 'disabled'
+    ? 'disabled'
+    : (['off', 'disabled'].includes(c.thinking) ? c.thinking : (opts.effort || c.thinking));
   opts.guard?.(messages);
   const res = await net.fetch(`${c.base}/chat/completions`, {
     redirect: 'error',
@@ -307,6 +311,7 @@ async function translateToZh(text, signal, onPartial, context = '', extraOpts = 
         temperature: 0.2,
         timeoutMs: CALL_TIMEOUT,
         useAux: true,
+        effort: 'disabled',
         retryLength: extraOpts.effort !== 'low' && overrideOpts.effort !== 'low',
         ...extraOpts,
         ...overrideOpts,
@@ -350,6 +355,7 @@ async function translateAsideToZh(text, signal, onPartial, extraOpts = {}) {
         temperature: 0.22,
         timeoutMs: CALL_TIMEOUT,
         useAux: true,
+        effort: 'disabled',
         retryLength: extraOpts.effort !== 'low' && overrideOpts.effort !== 'low',
         ...extraOpts,
         ...overrideOpts,
@@ -414,6 +420,7 @@ async function translateReplyToZh(spokenJa, asideJa, signal, onPartial, context 
         temperature: 0.22,
         timeoutMs: CALL_TIMEOUT,
         useAux: true,
+        effort: 'disabled',
         retryLength: overrideOpts.effort !== 'low',
         ...overrideOpts,
         onReset: () => { buf = ''; if (onPartial) onPartial({ zh: '', asideZh: '' }); },

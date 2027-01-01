@@ -5,7 +5,7 @@
   else window.FaceActing = factory(window.FacePresets);
 })(function (presets) {
   const clamp = v => Math.max(0, Math.min(1, v));
-  function ease(x) { const v = clamp(x); return v * v * (3 - 2 * v); }
+  function ease(x) { const v = clamp(x); return v * v * v * (v * (v * 6 - 15) + 10); }
   function pulse(t, rise, hold, fall) {
     return ease(t / rise) * (1 - ease((t - rise - hold) / fall));
   }
@@ -18,7 +18,7 @@
     function destination(now) {
       const f = cue.face, age = now - onset;
       const quiet = locked || preview;
-      const weight = quiet ? 0 : 1 - ease((now - finished - 260) / 1220);
+      const weight = quiet ? 0 : 1 - ease((now - finished - 320) / 1600);
       const head = pulse(age - 74, cue.gesture === 'nod' ? 152 : 235, 68, 420) * weight;
       const body = pulse(age - 154, 228, 60, 495) * weight;
       const glance = looks[cue.glance] || [0, 0];
@@ -48,16 +48,31 @@
     function blend(now) {
       const out = destination(now);
       if (!previous) return out;
-      const duration = cue.face.frames * 1000 / 60;
+      const baseDur = cue.face.frames * 1000 / 60;
+      const returningNeutral = !locked && cue.key === 'neutral';
+      const duration = returningNeutral ? Math.max(850, baseDur * 2.1) : baseDur;
       const age = now - onset;
+      const swapAt = locked
+        ? duration * .45
+        : (returningNeutral ? duration * .42 : Math.min(180, duration * .40));
       for (const k of Object.keys(out)) {
         if (k.endsWith('Style') || /^ParamC[A-Z]/.test(k)) {
-          if (age < duration * .45) out[k] = previous[k];
+          if (age < swapAt) out[k] = previous[k];
           continue;
         }
-        const delay = k.startsWith('ParamBody') ? 95 : k.startsWith('ParamAngle') ? 48
-          : k === 'ParamCheek' ? 65 : k.startsWith('ParamBrow') ? 18 : 0;
-        const ramp = k === 'ParamCheek' ? Math.max(340, duration) : duration;
+        const delay = k.startsWith('ParamBody') ? 115 : k.startsWith('ParamAngle') ? 58
+          : k === 'ParamCheek' ? 35 : k.startsWith('ParamBrow') ? 28 : 0;
+        let ramp = duration;
+        if (returningNeutral) {
+          ramp = Math.max(820, duration);
+        } else if (!locked) {
+          if (k.startsWith('ParamBody')) ramp = Math.max(560, duration * 1.50);
+          else if (k.startsWith('ParamAngle')) ramp = Math.max(480, duration * 1.35);
+          else if (k.startsWith('ParamBrow') || k === 'ParamMouthForm') ramp = Math.max(420, duration * 1.30);
+          else if (k === 'ParamCheek') ramp = out[k] > previous[k] ? Math.max(480, duration * 1.30) : Math.max(320, duration);
+        } else if (k === 'ParamCheek') {
+          ramp = Math.max(340, duration);
+        }
         out[k] = previous[k] + (out[k] - previous[k]) * ease((age - delay) / ramp);
       }
       return out;

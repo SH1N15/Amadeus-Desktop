@@ -64,7 +64,12 @@ test('static rows and dynamic reactions remain bounded at different frame rates'
   for (const slots of [39,28]) {
     const {faces,routes,resolve} = presets.profile(slots);
     assert.equal(faces.length,slots);
-    assert.equal(Object.keys(routes).length,34);
+    assert.equal(Object.keys(routes).length,54);
+    const reachedIds = new Set(Object.keys(routes).map(tag => {
+      const [base,tone] = tag.split('__');
+      return resolve(base,tone).face.id;
+    }));
+    assert.equal(reachedIds.size,slots,'all '+slots+' face slots must be reachable via routes');
     const unique = new Set();
     for (const face of faces) {
       const stage = acting.create({slots});
@@ -298,6 +303,65 @@ test('opt-in stage drives the real update hook, returns the jaw at pauses, and r
   advance(450);
   assert.ok(values.get('ParamIrisSize')<-.3);
   stage.cancelCues(true);
-  advance(600);
+  advance(950);
   close(values.get('ParamIrisSize'),0);
+});
+
+test('all 20 unlocked tags render clean Fish brackets and repeated speech tags rotate for variety', async () => {
+  const newTags = [
+    'glare','sleepy','laugh','furious','gentle','frown','annoyed','irritated','downcast','grin',
+    'chuckle','argue','shock','delighted','speechless','stunned','bashful','troubled','cheerful','helpless',
+  ];
+  for (const tag of newTags) {
+    const items = plan(`[EMO ${tag}] なるほど、そういうことね。`);
+    assert.equal(items.length, 1, tag);
+    const rendered = renderSpeech(items[0], 's2.1-pro-free');
+    assert.match(rendered, /^\[[^\]]+\]\s+なるほど、そういうことね。$/, tag + ' -> ' + rendered);
+    assert.doesNotMatch(rendered, /EMO/, tag);
+  }
+
+  let now = 20000, step, update;
+  const values = new Map();
+  const ids = Object.keys(acting.create().sample(0).values);
+  const core = {_model:{parameters:{ids}},getParameterValueById:k=>values.get(k)??0,setParameterValueById:(k,n)=>values.set(k,n)};
+  const face = {expressions:[],getExpressionIndex:()=>-1,resetExpression(){},restoreExpression(){}};
+  const model = {anchor:{set(){}},scale:{set(){}},motion:async()=>{},
+    internalModel:{coreModel:core,on:(event,fn)=>{if(event==='beforeModelUpdate')update=fn;},
+      motionManager:{definitions:{Idle:[{}]},isFinished:()=>true,expressionManager:face}}};
+  const PIXI = {live2d:{Live2DModel:{registerTicker(){},from:async()=>model}},
+    Application:class {stage={addChild(){}};ticker={add:fn=>{step=fn;}};}};
+  const context = {window:{PIXI,StageBindings:bindings},PIXI,performance:{now:()=>now},
+    document:{createElement:()=>({}),head:{appendChild:el=>el.onload()}},ResizeObserver:class{observe(){}}};
+  for (const file of ['facePresets','faceActing','speechShape','live2d_stage'])
+    vm.runInNewContext(source(file),context);
+  const stage = context.window.StageL2D;
+  await stage.init({models:{normal:'fixture'}},{addEventListener(){}},{},{
+    character:{live2d:{expressions:{},motions:{},idle_motion:{group:'Idle',index:0},performance:{pitch:-2}}},
+    parameterActing:true,getMouthLevel:()=>0
+  });
+  const seen = [];
+  for (let i = 0; i < 4; i++) {
+    stage.onNewUserTurn();
+    stage.setSpeaking(true, 'smile');
+    seen.push(stage.getState().activeEmoTag);
+    now += 100; step(); update();
+    stage.setSpeaking(false);
+    now += 100;
+  }
+  assert.ok(new Set(seen).size >= 3, 'expected variety across repeated smile tags, got ' + JSON.stringify(seen));
+
+  // Verify ZERO 1-frame snap when speech ends while mouse is far away
+  stage.setExternalPointer(0.95, -0.75);
+  stage.setSpeaking(true, 'happy', { track: () => ({ voiced: true, tone: '', sound: 'a', open: 0.72, width: 0.55, round: 0.35 }) });
+  for (let i = 0; i < 30; i++) { now += 16; step(); update(); }
+  const beforeEnd = Object.fromEntries(values);
+  stage.setSpeaking(false);
+  now += 16; step(); update();
+  const afterEnd1Frame = Object.fromEntries(values);
+  assert.ok(Math.abs(afterEnd1Frame.ParamAngleX - beforeEnd.ParamAngleX) < 1.2, 'head X must not snap on speech end');
+  assert.ok(Math.abs(afterEnd1Frame.ParamEyeBallX - beforeEnd.ParamEyeBallX) < 0.08, 'eyeball X must not snap on speech end');
+  assert.ok(Math.abs(afterEnd1Frame.ParamMouthOpenY - beforeEnd.ParamMouthOpenY) < 0.25, 'mouth must close smoothly, not snap');
+  assert.ok(Math.abs(afterEnd1Frame.ParamLipWidth - beforeEnd.ParamLipWidth) < 0.20, 'lip width must relax smoothly, not snap');
+  for (let i = 0; i < 45; i++) { now += 16; step(); update(); }
+  assert.equal(values.get('ParamMouthOpenY'), 0);
 });

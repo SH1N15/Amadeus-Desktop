@@ -1,0 +1,284 @@
+/* Amadeus Community 桌面宠物方案 A：
+   通透暖白贴身漫画气泡 + 右侧极简 4 颗暖白微圆珠（✥ / 🎤 / 👁 / 💬） + 独立拖动按钮零闪烁拖动
+   全部规则严格限定在 pet-mode 下，零影响剧场模式。 */
+html.pet-mode,
+html:has(body.pet-mode),
+html.pet-mode body,
+body.pet-mode,
+body.pet-mode #stage,
+body.pet-mode #l2d {
+  background: transparent !important;
+  background-color: transparent !important;
+}
+
+html.pet-mode,
+body.pet-mode {
+  overflow: hidden;
+  user-select: none;
+}
+
+body.pet-mode #stage {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  overflow: visible;
+}
+
+body.pet-mode #sceneBg,
+body.pet-mode #sceneBgPrev,
+body.pet-mode #ambientTint,
+body.pet-mode #fxCanvas,
+body.pet-mode .stage-top,
+body.pet-mode #followNotice,
+body.pet-mode #wakeBtn,
+body.pet-mode #side,
+body.pet-mode #stage #compose {
+  display: none !important;
+}
+
+body.pet-mode #l2d {
+  cursor: default;
+  filter: drop-shadow(0 5px 12px rgba(42, 28, 26, .22)) !important;
+}
+
+/* ── 右下侧极简 4 颗暖白磨砂微圆珠（✥ 独立拖动 / 🎤 / 👁 / 💬；待机完全隐身，悬停轻柔淡出） ── */
+#petToolbar {
+  display: none;
+}
+body.pet-mode #petToolbar {
+  position: fixed;
+  right: var(--pet-tb-right, 8px);
+  bottom: var(--pet-tb-bottom, 10px);
+  z-index: 32;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  padding: 0;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  opacity: 0;
+  transform: translateX(4px);
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  transition: opacity .20s var(--ease), transform .20s var(--ease);
+}
+body.pet-mode #petToolbar.visible {
+  opacity: 1;
+  transform: translateX(0);
+  pointer-events: auto;
+}
+body.pet-mode #petToolbar button,
+body.pet-mode #petToolbar .pet-drag-handle {
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 124, 118, .28);
+  background: rgba(255, 252, 248, .90);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 4px 12px rgba(72, 46, 44, .14), 0 1px 2px rgba(72, 46, 44, .08);
+  color: #5e423f;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: background .16s ease, color .16s ease, transform .14s ease, border-color .16s ease;
+}
+body.pet-mode #petToolbar button {
+  -webkit-app-region: no-drag;
+  cursor: pointer;
+}
+body.pet-mode #petToolbar .pet-drag-handle {
+  -webkit-app-region: drag !important;
+  cursor: move !important;
+  color: #7c5954;
+}
+body.pet-mode #petToolbar button svg,
+body.pet-mode #petToolbar .pet-drag-handle svg {
+  width: 13px;
+  height: 13px;
+  stroke-width: 1.8;
+}
+body.pet-mode #petToolbar button:hover,
+body.pet-mode #petToolbar .pet-drag-handle:hover {
+  background: #fffaf5;
+  color: #a44950;
+  border-color: rgba(164, 73, 80, .38);
+  transform: scale(1.08);
+}
+body.pet-mode #petToolbar button:active,
+body.pet-mode #petToolbar .pet-drag-handle:active {
+  transform: scale(.94);
+}
+body.pet-mode #petToolbar button.recording {
+  background: #a44950 !important;
+  border-color: #a44950 !important;
+  color: #fff !important;
+  animation: petMicPulse 1.2s ease-in-out infinite;
+}
+@keyframes petMicPulse {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(164, 73, 80, .48); }
+  50% { box-shadow: 0 0 0 6px rgba(164, 73, 80, 0); }
+}
+
+@media (max-height: 210px) {
+  body.pet-mode #petToolbar {
+    right: 4px;
+    bottom: 6px;
+    gap: 3px;
+  }
+  body.pet-mode #petToolbar button,
+  body.pet-mode #petToolbar .pet-drag-handle {
+    width: 20px;
+    height: 20px;
+  }
+  body.pet-mode #petToolbar button svg,
+  body.pet-mode #petToolbar .pet-drag-handle svg {
+    width: 10px;
+    height: 10px;
+  }
+}
+
+/* ── 极简暖白状态提示胶囊（仅思考/看屏/异常时浮在发顶旁） ── */
+body.pet-mode #statusBadge {
+  top: auto;
+  bottom: calc(100vh - var(--pet-head-y, 96px) + 12px);
+  left: 50%;
+  right: auto;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  font-size: 11px;
+  padding: 4px 10px;
+  border-radius: 999px;
+  background: rgba(255, 252, 248, .92);
+  color: #4f3936;
+  border: 1px solid rgba(168, 124, 118, .26);
+  box-shadow: 0 4px 14px rgba(72, 46, 44, .12);
+  white-space: nowrap;
+  -webkit-app-region: no-drag;
+}
+body.pet-mode #statusBadge .dot {
+  background: #b55359;
+}
+body.pet-mode #statusBadge.speaking {
+  display: none !important;
+}
+
+/* ── 贴身通透暖白漫画气泡：底边精准锚定红莉栖发顶正上方 10px，仅展示干净中文 ── */
+body.pet-mode #stageDock {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  max-width: none;
+  transform: none;
+  padding: 0;
+  margin: 0;
+  z-index: 25;
+  background: none !important;
+  pointer-events: none;
+  display: block;
+}
+body.pet-mode #stageDock::before,
+body.pet-mode #stageDock::after {
+  display: none !important;
+  content: none !important;
+}
+
+body.pet-mode #stage #subtitle {
+  position: fixed !important;
+  top: auto !important;
+  bottom: calc(100vh - var(--pet-head-y, 96px) + 14px) !important;
+  left: 8px !important;
+  right: 8px !important;
+  width: auto !important;
+  max-width: none !important;
+  max-height: min(168px, max(88px, calc(var(--pet-head-y, 118px) - 14px))) !important;
+  margin: 0 !important;
+  padding: 7px 11px !important;
+  border-radius: 16px !important;
+  background: rgba(255, 252, 248, .92) !important;
+  border: 1px solid rgba(168, 124, 118, .26) !important;
+  backdrop-filter: blur(14px) !important;
+  -webkit-backdrop-filter: blur(14px) !important;
+  box-shadow: 0 6px 20px rgba(72, 46, 44, .13), 0 1px 3px rgba(72, 46, 44, .08) !important;
+  color: #332522 !important;
+  text-align: center !important;
+  overflow: visible !important;
+  opacity: 0;
+  transform: translateY(4px);
+  pointer-events: none;
+  -webkit-app-region: no-drag;
+  transition: opacity .20s var(--ease), transform .20s var(--ease);
+}
+body.pet-mode #stage #subtitle::before {
+  content: "" !important;
+  display: block !important;
+  position: absolute !important;
+  inset: auto auto -6px 50% !important;
+  width: 12px !important;
+  height: 6px !important;
+  margin: 0 !important;
+  transform: translateX(-50%) !important;
+  background: rgba(255, 252, 248, .92) !important;
+  mask-image: none !important;
+  -webkit-mask-image: none !important;
+  border: none !important;
+  clip-path: polygon(0 0, 100% 0, 50% 100%) !important;
+  pointer-events: none !important;
+}
+body.pet-mode #stage #subtitle::after {
+  display: none !important;
+  content: none !important;
+}
+body.pet-mode #stage #subtitle.empty {
+  display: none !important;
+}
+body.pet-mode.pet-bubble-visible #stage #subtitle:not(.empty) {
+  opacity: 1;
+  transform: translateY(0);
+  pointer-events: auto;
+}
+body.pet-mode #stage #captionText {
+  max-height: min(152px, max(72px, calc(var(--pet-head-y, 118px) - 28px)));
+  overflow-y: auto;
+  scrollbar-width: none;
+  padding: 0 2px;
+}
+body.pet-mode #stage #captionText::-webkit-scrollbar {
+  display: none;
+}
+/* 方案 A 极致清爽：桌宠小气泡隐藏微旁白与截断日文，只留干净中文；长句聚焦当前句避免旧文挤掉新句 */
+body.pet-mode #stage #subAside,
+body.pet-mode #stage #subSecondary,
+body.pet-mode #stage #captionLatest {
+  display: none !important;
+}
+body.pet-mode #stage #captionText .caption-prior:has(~ .caption-current:not(:empty)) {
+  display: none;
+}
+body.pet-mode #stage #subPrimary,
+body.pet-mode #stage #captionText .caption-current {
+  font-size: 12px !important;
+  line-height: 1.44 !important;
+  font-weight: 500 !important;
+  color: #332522 !important;
+  text-shadow: none !important;
+  -webkit-text-stroke: 0 !important;
+  filter: none !important;
+  display: block;
+  overflow: visible;
+  word-break: break-word;
+}
+body.pet-mode #stage #captionText .caption-prior {
+  color: #826d68 !important;
+  text-shadow: none !important;
+}
+
+/* 剧场模式顶部工具按钮图标轻微间距 */
+#petModeBtn svg {
+  width: 17px;
+  height: 17px;
+}

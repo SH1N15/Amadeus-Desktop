@@ -123,10 +123,60 @@ const FISH_EMOTION_TAG = {
   serious: '[earnest, clear]',
   serious_speaking: '[earnest, clear]',
   closed: '[calm, warm]',
+  glare: '[firm, slightly annoyed]',
+  sleepy: '[soft, relaxed]',
+  laugh: '[warm, amused]',
+  furious: '[firm, intense]',
+  gentle: '[warm, gentle]',
+  frown: '[thoughtful, serious]',
+  annoyed: '[slightly annoyed, defensive]',
+  irritated: '[annoyed, sharp]',
+  downcast: '[gentle, downcast]',
+  grin: '[playful, amused]',
+  chuckle: '[lightly amused, warm]',
+  argue: '[defensive, earnest]',
+  shock: '[surprised, startled]',
+  delighted: '[delighted, warm]',
+  speechless: '[surprised, puzzled]',
+  stunned: '[surprised, stunned]',
+  bashful: '[shy, embarrassed]',
+  troubled: '[hesitant, concerned]',
+  cheerful: '[bright, cheerful]',
+  helpless: '[amused, wry]',
 };
 
+// 日语 TTS 难读人名 / 当て字读音校正（仅作用于送往 TTS 的朗读文本，屏幕字幕与聊天记录仍保留原汉字）
+const TTS_READING_FIXES = [
+  [/牧[瀬濑]\s*[紅红]莉栖/g, 'まきせクリス'],
+  [/[紅红]莉栖/g, 'クリス'],
+  [/牧[瀬濑]/g, 'まきせ'],
+  [/[鳳凤]凰院[凶兇]真/g, 'ほうおういんきょうま'],
+  [/[岡冈]部[倫伦]太郎/g, 'おかべりんたろう'],
+  [/[岡冈]部/g, 'おかべ'],
+  [/[橋桥]田至/g, 'はしだいたる'],
+  [/阿万音[鈴铃]羽/g, 'あまねすずは'],
+  [/阿万音/g, 'あまね'],
+  [/[鈴铃]羽/g, 'すずは'],
+  [/漆原るか/g, 'うるしばらるか'],
+  [/漆原/g, 'うるしばら'],
+  [/桐生萌郁/g, 'きりゅうもえか'],
+  [/天王寺裕吾/g, 'てんのうじゆうご'],
+  [/天王寺綯/g, 'てんのうじなえ'],
+  [/比屋定真帆/g, 'ひやじょうまほ'],
+  [/比屋定/g, 'ひやじょう'],
+  [/未来ガジェット研究所/g, 'みらいガジェットけんきゅうじょ'],
+];
+
+function applyTtsReadings(text) {
+  let out = String(text || '');
+  for (const [pattern, reading] of TTS_READING_FIXES) {
+    out = out.replace(pattern, reading);
+  }
+  return out;
+}
+
 function sanitizeForSpeech(text) {
-  return String(text || '')
+  return applyTtsReadings(String(text || ''))
     // 兜底剔除任何残余的 [EMO ...] 或截断的 O xxx] 标签，绝不送进 TTS
     .replace(/(?:\[\s*EMO\s*[:=]?\s*|(?:^|(?<=[\s。！？…、」』）)]))(?:EM)?O\s+)[a-zA-Z_-]+\s*\]/gi, ' ')
     // Keep literal brackets out of the control channel. Only the tags added below are instructions.

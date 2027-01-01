@@ -18,7 +18,7 @@ let epochAbort = new AbortController();
 
 function playbackError(err) {
   const message=String(err?.message||'');
-  return /^(Fish HTTP \d{3}$|Fish Audio (模型|API)|请先填写|语音服务返回)/.test(message)
+  return /^(Fish HTTP \d{3}(?:[:：].*)?$|Fish Audio (模型|API)|请先填写|语音服务返回)/.test(message)
     ? message : '语音服务不可用，请核对服务和网络设置';
 }
 function bind(fn) { send = fn; }
@@ -77,23 +77,25 @@ async function synthesize(item, signal) {
     // 按日语规则规范化数字、日期、单位等。
     language: 'ja',
   };
-  // S3 Pro 服务端自动托管采样参数，使用 prosody.speed 微提 6% 保持利落自然语速；仅对 S2 等旧模型保留 temperature / top_p
+  // S3 Pro 服务端自动托管采样参数；付费版用 prosody.speed 微提 6%，免费档（*-free）不支持自定义 prosody.speed 须省略
   if (isS3Model(c.model)) {
-    reqBody.prosody = { speed: 1.06 };
-  } else {
+    if (!/-free$/i.test(c.model)) reqBody.prosody = { speed: 1.06 };
+  } else if (!/-free$/i.test(c.model)) {
     reqBody.temperature = 0.78;
     reqBody.top_p = 0.8;
   }
   if (!c.key) throw new Error('Fish Audio API Key 未配置（请前往「管线设置」填写）');
   if (!c.reference_id) throw Error('请先填写有权使用的声线 ID');
   checkFishModel(c.url, c.model);
+  const isFree = /-free$/i.test(c.model);
+  const timeoutMs = isFree ? 90000 : 60000;
   let lastErr = null;
   for (let i = 0; i < 3; i++) {
     if (signal && signal.aborted) return '';
     try {
       const reqSignal = signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(30000)])
-        : AbortSignal.timeout(30000);
+        ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)])
+        : AbortSignal.timeout(timeoutMs);
       const res = await net.fetch(c.url, {
         redirect: 'error',
         method: 'POST',
@@ -102,7 +104,20 @@ async function synthesize(item, signal) {
         signal: reqSignal,
       });
       if (!res.ok) {
-        const err = new Error(`Fish HTTP ${res.status}`);
+        let detail = '';
+        try {
+          const raw = (await res.text()).trim();
+          if (raw) {
+            try {
+              const j = JSON.parse(raw);
+              detail = String(j.message || j.detail || j.error || '').trim();
+            } catch (_) {
+              detail = raw;
+            }
+          }
+        } catch (_) {}
+        detail = detail.replace(/\s+/g, ' ').slice(0, 90);
+        const err = new Error(detail ? `Fish HTTP ${res.status}: ${detail}` : `Fish HTTP ${res.status}`);
         err.deterministic = res.status >= 400 && res.status < 500 && res.status !== 429;
         throw err;
       }
@@ -148,7 +163,8 @@ async function synthesizeAll(batch, my, signal, onFirst) {
       }
     }
   };
-  await Promise.all(Array.from({ length: Math.min(2, batch.length) }, worker));
+  const maxConc = /^s3-.*-free$/i.test(fishConf().model) ? 1 : 2;
+  await Promise.all(Array.from({ length: Math.min(maxConc, batch.length) }, worker));
   return my === epoch ? out.filter(Boolean) : null;
 }
 
@@ -261,6 +277,12 @@ function clear() {
   send && send('tts:stopped', { epoch, cleared: true });
 }
 
+async function synthesizeClip(text, emotion = 'neutral', signal = null) {
+  const clean = String(text || '').trim();
+  if (!clean) return '';
+  return synthesize({ text: clean, emotion: emotion || 'neutral' }, signal);
+}
+
 function status() { return { busy: speaking, pending: queue.length, epoch }; }
 
-module.exports = { bind, enqueue, hold, release, clear, notifyPlayed, status, decorateTextForFish, supportsBracketTags };
+module.exports = { bind, enqueue, hold, release, clear, notifyPlayed, status, synthesizeClip, decorateTextForFish, supportsBracketTags };

@@ -161,9 +161,108 @@ window.MicLib = (() => {
     return samples.subarray(s, e);
   }
 
+  // 自适应底噪端点检测（VAD）：检测到开口后，连续静音约 silenceMs 自动结束录音；
+  // 若长时间未检测到人声（noSpeechTimeoutMs）或超长录音（maxDurationMs）也会自动收尾，避免忘关麦。
+  function createSilenceMonitor(stream, {
+    silenceMs = 1500,
+    noSpeechTimeoutMs = 9000,
+    maxDurationMs = 60000,
+    onSpeechStart = null,
+    onAutoStop = null,
+  } = {}) {
+    let closed = false;
+    let timer = null;
+    let audioCtx = null;
+    let source = null;
+    const cleanup = () => {
+      if (closed) return;
+      closed = true;
+      if (timer) { clearInterval(timer); timer = null; }
+      try { source?.disconnect(); } catch (_) {}
+      source = null;
+      if (audioCtx) {
+        const ctx = audioCtx;
+        audioCtx = null;
+        try { ctx.close().catch(() => {}); } catch (_) {}
+      }
+    };
+    try {
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (!Ctx) return { stop: cleanup };
+      audioCtx = new Ctx();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      source = audioCtx.createMediaStreamSource(stream);
+      const analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 1024;
+      source.connect(analyser);
+      const buf = new Float32Array(analyser.fftSize);
+
+      const startedAt = performance.now();
+      let noiseFloor = 0.005;
+      let floorSamples = 0;
+      let speechDetected = false;
+      let hotStreak = 0;
+      let lastSpeechAt = startedAt;
+
+      timer = setInterval(() => {
+        if (closed) return;
+        const now = performance.now();
+        const elapsed = now - startedAt;
+        analyser.getFloatTimeDomainData(buf);
+        let sumSq = 0;
+        for (let i = 0; i < buf.length; i++) sumSq += buf[i] * buf[i];
+        const rms = Math.sqrt(sumSq / buf.length);
+
+        if (!speechDetected) {
+          // 前 300ms 校准环境底噪（风扇/空调等稳定背景声），之后慢速跟踪
+          if (elapsed < 320) {
+            const capped = Math.min(rms, 0.045);
+            noiseFloor = floorSamples === 0 ? Math.max(0.002, capped) : (noiseFloor * 0.7 + capped * 0.3);
+            floorSamples++;
+          } else {
+            const speechThresh = Math.max(0.015, noiseFloor * 2.8);
+            if (rms >= speechThresh) {
+              hotStreak++;
+              if (hotStreak >= 3) {
+                speechDetected = true;
+                lastSpeechAt = now;
+                try { onSpeechStart?.(); } catch (_) {}
+              }
+            } else {
+              hotStreak = Math.max(0, hotStreak - 1);
+              noiseFloor = Math.max(0.002, Math.min(0.045, noiseFloor * 0.94 + Math.min(rms, noiseFloor * 1.6) * 0.06));
+            }
+          }
+          if (!speechDetected && elapsed >= noSpeechTimeoutMs) {
+            cleanup();
+            try { onAutoStop?.({ reason: 'timeout' }); } catch (_) {}
+          }
+          return;
+        }
+
+        const silenceThresh = Math.max(0.010, noiseFloor * 1.85);
+        if (rms >= silenceThresh) {
+          lastSpeechAt = now;
+        } else if (now - lastSpeechAt >= silenceMs) {
+          cleanup();
+          try { onAutoStop?.({ reason: 'silence' }); } catch (_) {}
+          return;
+        }
+
+        if (elapsed >= maxDurationMs) {
+          cleanup();
+          try { onAutoStop?.({ reason: 'max_duration' }); } catch (_) {}
+        }
+      }, 50);
+    } catch (_) {
+      cleanup();
+    }
+    return { stop: cleanup };
+  }
+
   // 开启一次采集：直接即时打开已记住设备或系统默认麦克风（避免开麦前逐个枚举试录造成 10+ 秒卡顿）
   // 仅当确实采到全零哑端点时才重置设备记忆并触发备用探测。
-  async function startCapture() {
+  async function startCapture(captureOpts = {}) {
     // 用户主动开麦时立即取消在途后台设备探测，防止与当前录音并发抢占麦克风
     state.probeToken++;
     state.probing = false;
@@ -185,8 +284,18 @@ window.MicLib = (() => {
     const onStopped = new Promise((r) => { rec.onstop = r; });
     try { rec.start(); }
     catch (err) { resetDevice(); throw err; }
+    const monitor = captureOpts.autoStop
+      ? createSilenceMonitor(stream, {
+        silenceMs: captureOpts.silenceMs,
+        noSpeechTimeoutMs: captureOpts.noSpeechTimeoutMs,
+        maxDurationMs: captureOpts.maxDurationMs,
+        onSpeechStart: captureOpts.onSpeechStart,
+        onAutoStop: captureOpts.onAutoStop,
+      })
+      : null;
     return {
       stop: async (opts = {}) => {
+        monitor?.stop();
         try { rec.stop(); } catch (_) {}
         if (!opts.keepStream && state.stream === stream) state.stream = null;
         await Promise.race([onStopped, sleep(800)]);

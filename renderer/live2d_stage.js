@@ -26,13 +26,32 @@ window.StageL2D = (() => {
     nod: false,
     wink: false,
     closed: false,
+    glare: true,
+    furious: true,
+    frown: true,
+    annoyed: true,
+    irritated: true,
+    argue: true,
+    bashful: true,
+    troubled: true,
+    helpless: true,
+    sleepy: false,
+    laugh: false,
+    gentle: false,
+    downcast: false,
+    grin: false,
+    chuckle: false,
+    shock: false,
+    delighted: false,
+    speechless: false,
+    stunned: false,
+    cheerful: false,
   };
 
-  // 非标准近义词归一化（防止 AI 临时造词如 embarrassed/nervous/tender/annoyed 跌成面瘫）
+  // 非标准近义词归一化（防止 AI 临时造词跌成面瘫，且不与 54 条正式标签冲突）
   const EMO_ALIAS = {
-    embarrassed: 'blush',
-    embarrass: 'blush',
-    bashful: 'blush',
+    embarrassed: 'bashful',
+    embarrass: 'bashful',
     nervous: 'flustered',
     panic: 'flustered',
     panicked: 'flustered',
@@ -41,38 +60,80 @@ window.StageL2D = (() => {
     loving: 'soft_blush',
     affection: 'soft_blush',
     affectionate: 'soft_blush',
-    tender: 'soft_blush',
-    gentle: 'soft_blush',
-    warm: 'soft_blush',
+    tender: 'gentle',
+    warm: 'gentle',
     fond: 'soft_blush',
-    soft: 'soft_blush',
-    relieved: 'smile',
-    relief: 'smile',
-    laugh: 'happy',
-    excited: 'happy',
-    cheerful: 'happy',
+    soft: 'gentle',
+    relieved: 'gentle',
+    relief: 'gentle',
+    excited: 'delighted',
+    amazed: 'delighted',
     tease: 'smug',
     teasing: 'smug',
     playful: 'wink',
-    annoyed: 'unhappy',
-    irritated: 'angry',
-    mad: 'angry',
-    glare: 'unhappy',
-    pout: 'shy',
-    pouting: 'shy',
-    stern: 'serious',
-    focused: 'thinking',
+    mad: 'furious',
+    defensive: 'argue',
+    pout: 'tsundere',
+    pouting: 'tsundere',
+    stern: 'frown',
+    focused: 'frown',
     confused: 'puzzled',
     curious: 'puzzled',
     question: 'puzzled',
-    shock: 'surprise',
-    shocked: 'surprise',
-    startled: 'surprise',
-    sigh: 'sad',
-    tired: 'sad',
-    worried: 'sad',
-    apologetic: 'sad',
+    shocked: 'shock',
+    startled: 'stunned',
+    sigh: 'downcast',
+    tired: 'sleepy',
+    worried: 'troubled',
+    awkward: 'troubled',
+    apologetic: 'downcast',
+    wry: 'helpless',
   };
+
+  // 同情绪族反重复轮换池（仅在实时对话参数演技模式下、大模型重复输出粗粒度标签时启用）
+  const EMO_VARIETY_POOLS = {
+    smile: ['smile', 'gentle', 'chuckle', 'grin', 'nod'],
+    happy: ['happy', 'cheerful', 'laugh', 'delighted', 'grin'],
+    joy: ['joy', 'laugh', 'cheerful', 'delighted'],
+    shy: ['shy', 'soft_blush', 'bashful', 'tsundere'],
+    blush: ['blush', 'bashful', 'flustered', 'soft_blush'],
+    thinking: ['thinking', 'frown', 'doubt', 'serious'],
+    puzzled: ['puzzled', 'doubt', 'troubled', 'helpless'],
+    surprise: ['surprise', 'shock', 'speechless', 'stunned'],
+    angry: ['angry', 'argue', 'glare', 'irritated', 'furious'],
+    unhappy: ['unhappy', 'annoyed', 'glare', 'frown', 'helpless'],
+    sad: ['sad', 'downcast', 'troubled', 'closed'],
+    serious: ['serious', 'serious_speaking', 'frown', 'argue'],
+  };
+
+  function resolveVariedEmotion(key, opts = {}) {
+    if (opts.preview || opts.exact || opts.tone) return key;
+    if (opts.continuation && key === state.lastRequestedEmo && state.activeEmoTag) {
+      return state.activeEmoTag;
+    }
+    let chosen = key;
+    if (Object.hasOwn(EMO_VARIETY_POOLS, key)) {
+      const recent = state.recentEmos.slice(-3);
+      if (recent.includes(key)) {
+        const pool = EMO_VARIETY_POOLS[key];
+        const start = (state.poolCursor[key] || 0) % pool.length;
+        let pickIdx = (start + 1) % pool.length;
+        for (let i = 0; i < pool.length; i++) {
+          const idx = (start + i) % pool.length;
+          if (!recent.includes(pool[idx])) {
+            pickIdx = idx;
+            break;
+          }
+        }
+        chosen = pool[pickIdx];
+        state.poolCursor[key] = (pickIdx + 1) % pool.length;
+      }
+    }
+    state.recentEmos.push(chosen);
+    if (state.recentEmos.length > 6) state.recentEmos.shift();
+    state.lastRequestedEmo = key;
+    return chosen;
+  }
 
   function normalizeEmotionTag(raw) {
     const k = String(raw || 'neutral').trim().toLowerCase().replace(/[\s-]+/g, '_');
@@ -113,8 +174,12 @@ window.StageL2D = (() => {
     manualArmLockUntil: 0,
     lastAutoArmAt: 0,
     mouseEnabled: true,
+    petMode: false,
     activeExpr: null,
     activeEmoTag: 'neutral',
+    recentEmos: [],
+    poolCursor: Object.create(null),
+    lastRequestedEmo: '',
     exprOffset: zeroPoseMap(), // 表情切换头身微倾平滑过渡抵消量
     activeOneShotUntil: 0,
     lastMotionIdx: null,
@@ -145,6 +210,9 @@ window.StageL2D = (() => {
     betweenClips: false,
     mouth: 0,
     gate: 1,
+    lipBlend: 0,
+    lastShape: null,
+    speakFollowWeight: 0.65,
     talkGain: 0,
     mouthLevelFn: null,
     recover: null,
@@ -182,6 +250,8 @@ window.StageL2D = (() => {
     state.holder = holderEl;
     state.mouthLevelFn = opts.getMouthLevel || null;
     state.onArmsChange = typeof opts.onArmsChange === 'function' ? opts.onArmsChange : null;
+    state.onCanvasTap = typeof opts.onCanvasTap === 'function' ? opts.onCanvasTap : null;
+    state.petMode = Boolean(opts.petMode);
 
     // 优先采用当前角色的 Live2D 配置中定义的表情与动作映射
     const charL2d = opts.character?.live2d || {};
@@ -222,6 +292,7 @@ window.StageL2D = (() => {
       backgroundAlpha: 0,
       antialias: true,
       autoDensity: true,
+      preserveDrawingBuffer: true,
       resolution: Math.min(window.devicePixelRatio || 1, 2),
     });
 
@@ -229,6 +300,7 @@ window.StageL2D = (() => {
       if (!state.app) return;
       state.app.resize();
       if (!state.camTween) applyCameraImmediate();
+      try { state.app.render(); } catch (_) {}
     }).observe(holderEl);
 
     bindPointerEvents(canvasEl);
@@ -246,7 +318,15 @@ window.StageL2D = (() => {
     const mh = state.model.internalModel.height || 4926;
 
     let baseScale, baseY;
-    if (mode === 'closeup') {
+    if (mode === 'pet') {
+      // 方案 A 智能桌宠构图：常规尺寸预留 ~118px 气泡空间；放大至接近全屏时收敛顶部无效留白，让本体铺满屏幕高度
+      const targetHeadTop = sh <= 380
+        ? sh * 0.327
+        : Math.min(sh * 0.327, Math.max(88, 118 - (sh - 380) * 0.04));
+      const bodySpan = 0.431;
+      baseScale = Math.min((sh - targetHeadTop) / (bodySpan * mh), (sw * 1.12) / mw);
+      baseY = targetHeadTop + mh * baseScale * 0.415;
+    } else if (mode === 'closeup') {
       baseScale = Math.min((sw * 1.45) / mw, (sh * 2.75) / mh);
       baseY = sh * 0.42 + mh * baseScale * 0.305;
     } else if (mode === 'full') {
@@ -259,10 +339,16 @@ window.StageL2D = (() => {
     }
 
     // Keep the face in the close-up while zooming. The model origin is at half height.
-    const focus = mode === 'closeup' ? .32 : mode === 'full' ? .5 : .34;
+    const focus = mode === 'closeup' ? .32 : mode === 'full' ? .5 : mode === 'pet' ? .36 : .34;
     baseY += (baseY - sh * focus) * (zoomFactor - 1);
+    const finalScale = baseScale * zoomFactor;
+    if (mode === 'pet') {
+      // Hair crown sits 0.415 * mh * finalScale above model center -> guarantee >= 16px top margin so head is NEVER sliced!
+      const minBaseY = 16 + mh * finalScale * 0.415;
+      if (baseY < minBaseY) baseY = minBaseY;
+    }
     return {
-      scale: baseScale * zoomFactor,
+      scale: finalScale,
       x: sw * 0.5 + panX,
       y: baseY + panY,
       baseScale,
@@ -296,7 +382,7 @@ window.StageL2D = (() => {
   }
 
   function setCamera(mode, opts = {}) {
-    const nextMode = ['bust', 'closeup', 'full'].includes(mode) ? mode : state.camera;
+    const nextMode = ['bust', 'closeup', 'full', 'pet'].includes(mode) ? mode : state.camera;
     const nextZoom = Number.isFinite(opts.zoom) ? clamp(opts.zoom, 0.45, 3.0) : 1.0;
     const nextPanX = Number.isFinite(opts.panX) ? opts.panX : 0;
     const nextPanY = Number.isFinite(opts.panY) ? opts.panY : 0;
@@ -512,6 +598,7 @@ window.StageL2D = (() => {
     const baseTurnExpr = isFreshTurn
       ? (state.turnStartExpr !== undefined ? state.turnStartExpr : prevExpr)
       : prevExpr;
+    const prevEmo = state.activeEmoTag;
     if (!isPreview) {
       state.newTurnPending = false;
       state.turnStartExpr = undefined;
@@ -519,7 +606,9 @@ window.StageL2D = (() => {
     }
 
     if (state.actor) {
-      state.actor.start(key, opts.tone || '', nowMs, opts);
+      const effectiveKey = resolveVariedEmotion(key, opts);
+      if (!isPreview) state.activeEmoTag = effectiveKey;
+      state.actor.start(effectiveKey, opts.tone || '', nowMs, opts);
       return;
     }
 
@@ -608,7 +697,11 @@ window.StageL2D = (() => {
         applyEmotionTag(emotionTag || 'neutral', {tone:state.voiceTone, continuation:continuing});
       } else if (!opts.more && !state.pinned) {
         state.actor.end(performance.now());
-        state.gate = state.mouth = 0;
+        state.gate = 0;
+        // Return warm eye contact right after finishing a spoken line
+        state.saccadeTargetX = 0;
+        state.saccadeTargetY = 0;
+        state.saccadeNextAt = performance.now() + 2600;
       }
       return;
     }
@@ -697,14 +790,14 @@ window.StageL2D = (() => {
       }
     }
 
-    // 鼠标平滑跟随
-    const follow = state.linkCues || state.actor ? Math.exp(-Math.max(0, nowMs - state.pointerAt - 1200) / 1350) : 1;
+    // 鼠标平滑跟随（光标远离后柔和回中，避免突兀弹回）
+    const follow = state.linkCues || state.actor ? Math.exp(-Math.max(0, nowMs - state.pointerAt - 2200) / 2200) : 1;
     const tx = state.mouseEnabled ? state.ptrTargetX * follow : 0;
     const ty = state.mouseEnabled ? state.ptrTargetY * follow : 0;
     const alpha = 1.0 - Math.exp(-15.0 * dtSec);
     state.ptrSmoothX += (tx - state.ptrSmoothX) * alpha;
     state.ptrSmoothY += (ty - state.ptrSmoothY) * alpha;
-    const head = state.linkCues || state.actor ? 1 - Math.exp(-7 * dtSec) : 1;
+    const head = state.linkCues || state.actor ? 1 - Math.exp(-5.5 * dtSec) : 1;
     state.headX += (state.ptrSmoothX - state.headX) * head;
     state.headY += (state.ptrSmoothY - state.headY) * head;
 
@@ -712,6 +805,8 @@ window.StageL2D = (() => {
     const inOneShot = nowMs < state.activeOneShotUntil;
     const targetMouseBlend = inOneShot ? 0.22 : 1.0;
     state.mouseBlend += (targetMouseBlend - state.mouseBlend) * (1.0 - Math.exp(-9.0 * dtSec));
+    const targetSpeakFollow = state.speaking ? 0.32 : 0.65;
+    state.speakFollowWeight += (targetSpeakFollow - state.speakFollowWeight) * (1.0 - Math.exp(-3.5 * dtSec));
 
     // 表情切换头身微倾平滑衰减（~0.36s 电影感柔和转头，避免快速闪切）
     const exprDecay = Math.exp(-6.5 * dtSec);
@@ -723,20 +818,25 @@ window.StageL2D = (() => {
       }
     }
 
-    // 待机自然微扫视（Micro-saccade）
+    // 待机与说话自然微扫视（Micro-saccade：说话时更灵动、待机时柔和）
     if (nowMs >= state.saccadeNextAt) {
-      state.saccadeNextAt = nowMs + 2200 + Math.random() * 3000;
-      if (Math.random() < 0.32) {
+      const speaking = state.speaking;
+      state.saccadeNextAt = nowMs + (speaking ? (950 + Math.random() * 1100) : (1900 + Math.random() * 2500));
+      if (Math.random() < (speaking ? 0.34 : 0.30)) {
         state.saccadeTargetX = 0;
         state.saccadeTargetY = 0;
       } else {
-        state.saccadeTargetX = (Math.random() * 2 - 1) * 0.17;
-        state.saccadeTargetY = (Math.random() * 2 - 1) * 0.09;
+        const rx = speaking ? 0.40 : 0.22;
+        const ry = speaking ? 0.20 : 0.12;
+        state.saccadeTargetX = (Math.random() * 2 - 1) * rx;
+        state.saccadeTargetY = (Math.random() * 2 - 1) * ry;
       }
     }
-    const sacK = 1.0 - Math.exp(-11.0 * dtSec);
+    const sacK = 1.0 - Math.exp(-(state.speaking ? 15.0 : 12.0) * dtSec);
     state.saccadeSmoothX += (state.saccadeTargetX - state.saccadeSmoothX) * sacK;
     state.saccadeSmoothY += (state.saccadeTargetY - state.saccadeSmoothY) * sacK;
+    if (state.saccadeTargetX === 0 && Math.abs(state.saccadeSmoothX) < 1e-4) state.saccadeSmoothX = 0;
+    if (state.saccadeTargetY === 0 && Math.abs(state.saccadeSmoothY) < 1e-4) state.saccadeSmoothY = 0;
 
     // Amadeus 停顿闸门拟口型（非振幅驱动——静音归零、发声平滑节奏开合）
     let targetMouth = 0;
@@ -745,6 +845,7 @@ window.StageL2D = (() => {
       const t = nowMs / 1000;
       if (state.actor && state.track) {
         state.shape = state.track();
+        if (state.shape?.voiced) state.lastShape = state.shape;
         if (!state.pinned && state.shape?.voiced && state.voiceTone !== state.shape.tone) {
           state.voiceTone = state.shape.tone;
           state.actor.start(state.activeEmoTag, state.voiceTone, nowMs, {continuation:true});
@@ -764,16 +865,24 @@ window.StageL2D = (() => {
       // 说话伴随微律动：发声时充分展现，句间短停顿保留 30% 柔和余波不僵住
       targetTalkGain = (0.30 + 0.70 * gate) * (inOneShot ? 0.35 : 1.0);
     }
-    const mk = 1 - Math.exp(-22 * dtSec);
+    const mk = 1 - Math.exp(-(state.speaking ? 22 : 14) * dtSec);
     state.mouth += (targetMouth - state.mouth) * mk;
+    if (!state.speaking && state.mouth < 0.001) state.mouth = 0;
+    const targetLipBlend = state.speaking ? (state.gate * (state.lips.gain || 1)) : 0;
+    const lk = 1 - Math.exp(-(targetLipBlend > state.lipBlend ? 20 : 10) * dtSec);
+    state.lipBlend += (targetLipBlend - state.lipBlend) * lk;
+    if (!state.speaking && state.lipBlend < 0.001) {
+      state.lipBlend = 0;
+      if (state.mouth === 0) state.lastShape = null;
+    }
     const tk = 1 - Math.exp(-(targetTalkGain > state.talkGain ? 6.5 : 3.2) * dtSec);
     state.talkGain += (targetTalkGain - state.talkGain) * tk;
 
-    // 说话结束 2.8s 余韵后柔和降半格留余温（保留情绪温度同时为下一轮变化留出鲜明对比度）
+    // 说话结束 2.8s 余韵后柔和降半格留余温（仅传统模式调用 expressionManager）
     if (state.recover && !state.recover.done && nowMs >= state.recover.startAt) {
       state.recover.done = true;
       state.recover = null;
-      setExpressionRaw(null);
+      if (!state.actor) setExpressionRaw(null);
     }
 
     if (!state.actor && state.model && state.model.internalModel) {
@@ -911,11 +1020,56 @@ window.StageL2D = (() => {
         const {values, locked, skipBlink} = state.actor.sample(nowMs);
         // Absolute destinations prevent drift even when the SDK reuses the last frame.
         if (!locked) {
-          const follow = state.mouseBlend * (state.speaking ? .2 : .45);
-          values.ParamEyeBallX += state.ptrSmoothX * follow;
-          values.ParamEyeBallY += state.ptrSmoothY * follow * .72;
-          values.ParamAngleX += state.headX * follow * 6;
-          values.ParamAngleY += state.headY * follow * 4;
+          const follow = state.mouseBlend * state.speakFollowWeight;
+          const ptrMag = Math.max(Math.abs(state.ptrSmoothX), Math.abs(state.ptrSmoothY));
+          const sacW = 1.0 - 0.68 * clamp((ptrMag - 0.08) / 0.28, 0, 1);
+          values.ParamEyeBallX = clamp(
+            values.ParamEyeBallX + state.ptrSmoothX * follow * 1.1 + state.saccadeSmoothX * sacW,
+            -1, 1
+          );
+          values.ParamEyeBallY = clamp(
+            values.ParamEyeBallY + state.ptrSmoothY * follow * .85 + state.saccadeSmoothY * sacW,
+            -1, 1
+          );
+          values.ParamAngleX += state.headX * follow * 16.5 + state.saccadeSmoothX * sacW * 4.5;
+          values.ParamAngleY += state.headY * follow * 11.5 + state.saccadeSmoothY * sacW * 3.0;
+          values.ParamAngleZ += -state.headX * follow * 6.2;
+          // Calm, natural chest breathing (coupled via Rot_Breath_Lift) + subtle body follow
+          const breath = 0.25 + 0.25 * Math.sin(t * 1.15);
+          values.ParamBreath = clamp(breath + dBreath, 0, 1);
+          values.ParamBodyAngleX = clamp(
+            values.ParamBodyAngleX + state.headX * follow * 2.2 + 0.65 * Math.sin(t * 0.55),
+            -10, 10
+          );
+          values.ParamBodyAngleY = clamp(
+            values.ParamBodyAngleY + state.headY * follow * 0.9 + dBy * 0.35,
+            -10, 10
+          );
+          values.ParamBodyAngleZ = clamp(
+            values.ParamBodyAngleZ - state.headX * follow * 1.6 + 0.60 * Math.sin(t * 0.45 + 0.8),
+            -10, 10
+          );
+          if (state.talkGain > 0.005) {
+            const g = state.talkGain;
+            const phrase = Math.sin(t * 2.85) * Math.cos(t * 1.15);
+            const emphasis = Math.max(0, Math.sin(t * 3.7 + 0.4)) * state.gate;
+            values.ParamAngleY += (-1.2 + 4.2 * phrase) * g;
+            values.ParamAngleX += (4.4 * Math.sin(t * 1.65 + 0.7)) * g;
+            values.ParamAngleZ += (4.6 * Math.sin(t * 1.35 + 1.9)) * g;
+            values.ParamBodyAngleX = clamp(values.ParamBodyAngleX + 0.95 * Math.sin(t * 1.65 + 0.2) * g, -10, 10);
+            values.ParamBodyAngleY = clamp(values.ParamBodyAngleY + 0.50 * Math.sin(t * 2.85 - 0.35) * g, -10, 10);
+            values.ParamBodyAngleZ = clamp(values.ParamBodyAngleZ + 1.00 * Math.sin(t * 1.35 + 0.4) * g, -10, 10);
+            // Living speech micro-expressions: expressive brow punctuation, lively eye focus & phrase-pause blink
+            const browLift = (0.26 * emphasis + 0.10 * Math.sin(t * 2.2)) * g;
+            values.ParamBrowLY = clamp(values.ParamBrowLY + browLift, -1, 1);
+            values.ParamBrowRY = clamp(values.ParamBrowRY + browLift * 0.88, -1, 1);
+            values.ParamBrowLAngle = clamp(values.ParamBrowLAngle + 0.15 * Math.sin(t * 1.9 + 0.5) * g, -1, 1);
+            values.ParamBrowRAngle = clamp(values.ParamBrowRAngle + 0.15 * Math.sin(t * 1.9 + 0.5) * g, -1, 1);
+            values.ParamIrisSize = clamp(values.ParamIrisSize + 0.12 * emphasis * g, -1, 1);
+            if (!state.blinkActive && state.gate < 0.15 && (nowMs - state.blinkStartAt) > 1500 && state.blinkNextAt > nowMs + 300) {
+              state.blinkNextAt = nowMs + 40;
+            }
+          }
           if (state.cue) {
             const pose = window.StageCues.sample(state.cue.kind, nowMs - state.cue.at);
             if (!pose) state.cue = null;
@@ -938,8 +1092,10 @@ window.StageL2D = (() => {
         values.ParamEyeLOpen *= blink;
         values.ParamEyeROpen *= blink;
         values.ParamArmPose = state.renderedArmPose;
-        if (state.speaking && !locked) {
-          window.FaceActing.lips(values, state.shape, state.mouth, state.gate * state.lips.gain);
+        if (!locked && (state.speaking || state.mouth > 0.001 || state.lipBlend > 0.001)) {
+          const lipShape = state.shape || state.lastShape;
+          const lipMix = state.speaking ? (state.gate * state.lips.gain) : state.lipBlend;
+          window.FaceActing.lips(values, lipShape, state.mouth, lipMix);
         }
         for (const [name,value] of Object.entries(values)) core.setParameterValueById(name,value);
         return;
@@ -1000,42 +1156,202 @@ window.StageL2D = (() => {
     return true;
   }
 
+  const hitPixel = new Uint8Array(4);
+
+  function getPetHitInfo(clientX, clientY) {
+    if (!state.app || !state.model || !state.canvas) {
+      return { opaque: false, inBounds: false, relX: 0, relY: 0 };
+    }
+    const rect = state.canvas.getBoundingClientRect();
+    if (clientX < rect.left || clientX > rect.right || clientY < rect.top || clientY > rect.bottom) {
+      return { opaque: false, inBounds: false, relX: 0, relY: 0 };
+    }
+    const lx = clientX - rect.left;
+    const ly = clientY - rect.top;
+    const b = state.model.getBounds();
+    const inBounds = b.width > 1 && b.height > 1 && lx >= b.x && lx <= b.x + b.width && ly >= b.y && ly <= b.y + b.height;
+    const relX = b.width > 1 ? ((lx - (b.x + b.width * 0.5)) / b.width) : 0;
+    const relY = b.height > 1 ? ((ly - b.y) / b.height) : 0;
+    if (!inBounds) return { opaque: false, inBounds: false, relX, relY };
+
+    try {
+      const gl = state.app.renderer.gl;
+      if (gl && typeof gl.readPixels === 'function') {
+        const res = state.app.renderer.resolution || 1;
+        const px = clamp(Math.floor(lx * res), 0, Math.max(0, gl.drawingBufferWidth - 1));
+        const py = clamp(Math.floor((rect.height - 1 - ly) * res), 0, Math.max(0, gl.drawingBufferHeight - 1));
+        gl.readPixels(px, py, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, hitPixel);
+        const r = hitPixel[0], g = hitPixel[1], bl = hitPixel[2], a = hitPixel[3];
+        const isRedTie = a > 18 && r > 72 && g < 62 && bl < 62 && r > g * 1.85 && r > bl * 1.85;
+        return { opaque: a > 18, inBounds: true, relX, relY, outfit: state.outfit, isRedTie };
+      }
+    } catch (_) {}
+    return { opaque: true, inBounds: true, relX, relY, outfit: state.outfit, isRedTie: false };
+  }
+
+  function setExternalPointer(nx, ny) {
+    if (!state.mouseEnabled) return;
+    state.pointerAt = performance.now();
+    state.ptrTargetX = clamp(Number(nx) || 0, -1.0, 1.0);
+    state.ptrTargetY = clamp(Number(ny) || 0, -1.0, 1.0);
+  }
+
+  function setPetExtraZoom(z) {
+    if (!state.petMode) return;
+    const next = clamp(Number(z) || 1.0, 1.0, 1.42);
+    if (Math.abs(next - state.zoomFactor) < 0.002) return;
+    state.zoomFactor = next;
+    cancelCameraTween(true);
+    applyCameraImmediate();
+    try { state.app?.render(); } catch (_) {}
+  }
+
+  function getPetLayoutMetrics() {
+    if (!state.app || !state.model || !state.canvas) {
+      return { headTopY: 96, shoulderY: 192, bodyLeft: 60, bodyRight: 200, bottomY: 360, centerX: 130 };
+    }
+    const rect = state.canvas.getBoundingClientRect();
+    const cw = Math.max(1, rect.width);
+    const ch = Math.max(1, rect.height);
+    const b = state.model.getBounds();
+    const cx = clamp(b.width > 1 ? b.x + b.width * 0.5 : cw * 0.5, 20, cw - 20);
+    let headTopY = clamp(b.y + Math.max(0, b.height * 0.04), 24, ch * 0.65);
+
+    // 扫描中心竖带找真实头发最高点（精度 1px，避免 getBounds 含透明留白导致气泡脱离）
+    try {
+      const gl = state.app.renderer.gl;
+      if (gl && typeof gl.readPixels === 'function') {
+        const res = state.app.renderer.resolution || 1;
+        const gw = gl.drawingBufferWidth;
+        const gh = gl.drawingBufferHeight;
+        const stripW = Math.max(8, Math.round(cw * 0.34 * res));
+        const startX = clamp(Math.round(cx * res - stripW * 0.5), 0, Math.max(0, gw - stripW));
+        const maxScanCssY = Math.min(ch * 0.72, ch - 4);
+        const stripH = Math.max(10, Math.round(maxScanCssY * res));
+        const startY = Math.max(0, gh - stripH);
+        const buf = new Uint8Array(stripW * stripH * 4);
+        gl.readPixels(startX, startY, stripW, stripH, gl.RGBA, gl.UNSIGNED_BYTE, buf);
+        // GL 坐标 Y 自底向上，故从 row = stripH - 1 往下扫即屏幕从顶到底
+        let found = -1;
+        const stride = Math.max(1, Math.floor(stripW / 24));
+        for (let row = stripH - 1; row >= 0; row--) {
+          const rowOff = row * stripW * 4;
+          for (let col = 0; col < stripW; col += stride) {
+            if (buf[rowOff + col * 4 + 3] > 28) {
+              found = (gh - 1 - (startY + row)) / res;
+              break;
+            }
+          }
+          if (found >= 0) break;
+        }
+        if (found >= 0) headTopY = clamp(Math.round(found), 12, Math.round(ch * 0.70));
+      }
+    } catch (_) {}
+
+    const bodyH = Math.max(80, ch - headTopY);
+    const shoulderY = Math.round(clamp(headTopY + bodyH * 0.44, headTopY + 72, ch - 48));
+    const halfW = clamp(b.width > 1 ? b.width * 0.34 : cw * 0.30, 52, cw * 0.45);
+    const bodyLeft = Math.round(clamp(cx - halfW, 4, cw - 80));
+    const bodyRight = Math.round(clamp(cx + halfW, bodyLeft + 60, cw - 4));
+    return {
+      headTopY: Math.round(headTopY),
+      shoulderY,
+      bodyLeft,
+      bodyRight,
+      bottomY: Math.round(ch),
+      centerX: Math.round(cx),
+    };
+  }
+
+  function triggerPetReaction(emoTag) {
+    const nowMs = performance.now();
+    applyEmotionTag(emoTag || 'shy', { fromSpeech: true });
+    triggerBlink(nowMs);
+    if (state.actor) {
+      state.recover = null;
+      if (!state.pinned) state.actor.end(nowMs + 2600);
+    } else {
+      state.recover = { startAt: nowMs + 3200, done: false };
+    }
+  }
+
   function bindPointerEvents(canvasEl) {
+    if (state.petMode) return;
     let dragging = false;
+    let moved = false;
+    let lastCursorCheckAt = 0;
     let lastX = 0, lastY = 0;
+    let downX = 0, downY = 0, downAt = 0;
+
+    function isOverCharacter(clientX, clientY) {
+      return Boolean(getPetHitInfo(clientX, clientY).opaque);
+    }
 
     canvasEl.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
       cancelCameraTween(true);
       dragging = true;
-      lastX = e.clientX;
-      lastY = e.clientY;
+      moved = false;
+      lastX = downX = e.clientX;
+      lastY = downY = e.clientY;
+      downAt = performance.now();
       canvasEl.setPointerCapture(e.pointerId);
     });
 
     canvasEl.addEventListener('pointermove', (e) => {
       if (dragging) {
+        if (!moved && Math.hypot(e.clientX - downX, e.clientY - downY) > 4) {
+          moved = true;
+          canvasEl.style.cursor = 'grabbing';
+        }
         state.panX += e.clientX - lastX;
         state.panY += e.clientY - lastY;
         lastX = e.clientX;
         lastY = e.clientY;
         applyCameraImmediate();
-      } else if (state.mouseEnabled) {
-        state.pointerAt = performance.now();
-        const rect = canvasEl.getBoundingClientRect();
-        const cx = rect.left + rect.width * 0.5;
-        const cy = rect.top + rect.height * (state.camera === 'full' ? 0.24 : 0.30);
-        const rx = Math.max(120, rect.width * 0.45);
-        const ry = Math.max(120, rect.height * 0.45);
-        state.ptrTargetX = clamp((e.clientX - cx) / rx, -1.0, 1.0);
-        state.ptrTargetY = clamp((cy - e.clientY) / ry, -1.0, 1.0);
+      } else {
+        const now = performance.now();
+        if (state.mouseEnabled) {
+          state.pointerAt = now;
+          const rect = canvasEl.getBoundingClientRect();
+          const cx = rect.left + rect.width * 0.5;
+          const cy = rect.top + rect.height * (state.camera === 'full' ? 0.24 : 0.30);
+          const rx = Math.max(120, rect.width * 0.45);
+          const ry = Math.max(120, rect.height * 0.45);
+          state.ptrTargetX = clamp((e.clientX - cx) / rx, -1.0, 1.0);
+          state.ptrTargetY = clamp((cy - e.clientY) / ry, -1.0, 1.0);
+        }
+        if (now - lastCursorCheckAt >= 32) {
+          lastCursorCheckAt = now;
+          canvasEl.style.cursor = isOverCharacter(e.clientX, e.clientY) ? 'pointer' : 'default';
+        }
       }
     });
 
-    const endDrag = () => { dragging = false; };
+    const endDrag = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      moved = false;
+      canvasEl.style.cursor = (e && e.type === 'pointerup' && isOverCharacter(e.clientX, e.clientY)) ? 'pointer' : 'default';
+      if (e && e.type === 'pointerup' && state.onCanvasTap && state.model) {
+        const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+        const elapsed = performance.now() - downAt;
+        if (dist <= 6 && elapsed < 360) {
+          const hit = getPetHitInfo(e.clientX, e.clientY);
+          if (hit.opaque) {
+            state.onCanvasTap({ relX: hit.relX, relY: hit.relY, outfit: hit.outfit, isRedTie: hit.isRedTie });
+          }
+        }
+      }
+    };
     canvasEl.addEventListener('pointerup', endDrag);
     canvasEl.addEventListener('pointercancel', endDrag);
     canvasEl.addEventListener('pointerleave', () => {
-      if (!dragging) { state.ptrTargetX = 0; state.ptrTargetY = 0; }
+      if (!dragging) {
+        state.ptrTargetX = 0;
+        state.ptrTargetY = 0;
+        canvasEl.style.cursor = 'default';
+      }
     });
 
     canvasEl.addEventListener('wheel', (e) => {
@@ -1053,6 +1369,11 @@ window.StageL2D = (() => {
     setCamera,
     setArms,
     setMouseEnabled,
+    setExternalPointer,
+    setPetExtraZoom,
+    getPetHitInfo,
+    getPetLayoutMetrics,
+    triggerPetReaction,
     setParameterActing, previewParameter, prepareSpeech,
     setExpressionRaw,
     playMotion,
@@ -1084,6 +1405,7 @@ window.StageL2D = (() => {
       state.cue = null;
       state.manualFace = false;
       state.betweenClips = false;
+      state.lastRequestedEmo = '';
       state.lastAutoArmAt = 0;
       state.newTurnPending = true;
       state.turnStartExpr = state.activeExpr;

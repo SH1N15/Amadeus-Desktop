@@ -8,7 +8,7 @@ const plan=require('../renderer/rigPlan');
 const presets=require('../renderer/facePresets');
 
 for(const n of [39,28]){
-  test('export '+n+' poses and all 34 independently playable reactions from the live controller',()=>{
+  test('export '+n+' poses and all 54 independently playable reactions from the live controller',()=>{
     const files=build(n);
     const json=name=>JSON.parse(files.get(name));
     const links=json('file-references.json');
@@ -17,7 +17,7 @@ for(const n of [39,28]){
     assert.equal(new Set(links.Expressions.map(x=>x.Name)).size,n);
     assert.equal(parseDocument(files.get('live2d.md'),'live2d').performance.slots,n);
     assert.equal(files.get('faces.csv').trim().split(/\r?\n/).length,n+1);
-    assert.equal(files.get('reactions.csv').trim().split(/\r?\n/).length,35);
+    assert.equal(files.get('reactions.csv').trim().split(/\r?\n/).length,55);
     for(const [i,e] of links.Expressions.entries()){
       const exp=json(e.File);
       assert.equal(e.Name,'F'+String(i).padStart(2,'0'));
@@ -32,7 +32,7 @@ for(const n of [39,28]){
       }
     }
     const tags=Object.keys(presets.profile(n).routes);
-    assert.equal(links.Motions.Reactions.length,34);
+    assert.equal(links.Motions.Reactions.length,54);
     for(const [i,ref] of links.Motions.Reactions.entries()){
       const {Meta,Curves}=json(ref.File);
       assert.equal(Meta.Duration,3);

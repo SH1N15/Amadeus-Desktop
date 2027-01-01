@@ -65,9 +65,10 @@ window.ChatTools = (() => {
     if (file?.type.startsWith('image/')) { event.preventDefault(); attach(file); }
   });
   el('imageRemove').onclick = () => { generation++; image = ''; render(); };
+  el('searchOnce').title = '仅本次强制联网搜索';
   el('searchOnce').onclick = () => {
     if (!available) {
-      el('contextHint').textContent = '请在设置中填写 DeepSeek 官方密钥';
+      el('contextHint').textContent = '请在设置中切换为免费免 Key 搜索，或填写搜索 API Key';
       return;
     }
     forceSearch = !forceSearch;

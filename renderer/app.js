@@ -19,6 +19,14 @@
   let moreAudio = false;
   let activeCaption = null;
 
+  const isPetMode = window.amadeus2?.windowMode === 'pet';
+  if (isPetMode) {
+    document.documentElement.classList.add('pet-mode');
+    document.body.classList.add('pet-mode');
+  }
+  let petCtl = null;
+  let visionBusy = false;
+
   const appState = {
     paths: null,
     character: null,
@@ -148,6 +156,10 @@
     const recording = $('micBtn').classList.contains('recording');
     $('micBtn').setAttribute('aria-pressed', String(recording));
     $('micBtn').setAttribute('aria-label', recording ? '结束录音并发送' : '开始录音');
+    if ($('petMicBtn')) {
+      $('petMicBtn').classList.toggle('recording', recording);
+      $('petMicBtn').setAttribute('aria-pressed', String(recording));
+    }
     $('stopSpeakBtn').hidden = kind === 'ready' && !appState.chatBusy && !recording;
     $('sendBtn').hidden = appState.chatBusy || recording || transcribing;
   }
@@ -206,11 +218,25 @@
     appState.lastJa = ja || '';
     appState.lastZh = zh || '';
     appState.lastAside = aside || '';
+    const hardFail = translationFailures.has(message);
+    const petHideRawJa = isPetMode && !appState.lastZh && !hardFail;
     window.CaptionView.render({
-      message, active: activeCaption, mode: appState.subtitleLang || 'zh',
-      ja: appState.lastJa, zh: appState.lastZh, note: appState.lastAside,
-      failed: translationFailures.has(message) || activeCaption?.meta.syncTimeout,
+      message,
+      active: activeCaption,
+      mode: isPetMode ? 'zh_only' : (appState.subtitleLang || 'zh'),
+      ja: petHideRawJa ? '' : appState.lastJa,
+      zh: appState.lastZh,
+      note: isPetMode ? '' : appState.lastAside,
+      failed: isPetMode ? hardFail : (hardFail || activeCaption?.meta.syncTimeout),
     });
+    if (isPetMode && petCtl) {
+      const hasVisible = Boolean(appState.lastZh || (hardFail && appState.lastJa));
+      if (!hasVisible) {
+        petCtl.hideBubbleNow();
+      } else {
+        petCtl.showBubbleTemporarily((appState.chatBusy || speakingReply || visionBusy) ? 0 : 4200);
+      }
+    }
     if (activeCaption?.meta.primed && zh && !['ja','off'].includes(appState.subtitleLang) &&
         !$('captionText').hidden && !$('subtitle').classList.contains('empty')) {
       sync.mark(activeCaption.meta, 'visible');
@@ -1249,16 +1275,20 @@
     } finally { select.disabled = false; }
   }
 
-  async function sendChat(text, retry = null, typed = true) {
+  async function sendChat(text, retry = null, typed = true, opts = {}) {
     if (sessionStore.locked || appState.theatreMode) return;
-    const { image, forceSearch, pending } = retry || window.ChatTools.get();
+    const baseTools = retry || window.ChatTools.get();
+    const image = opts.imageOverride ?? baseTools.image;
+    const forceSearch = opts.imageOverride ? false : baseTools.forceSearch;
+    const pending = opts.imageOverride ? false : baseTools.pending;
     const input = String(text || '').trim();
     if (pending || (!retry && appState.chatBusy) || (!input && !image)) return;
+    petCtl?.noteActivity();
     if (forceSearch && !input) {
       $('contextHint').textContent = '请输入本次搜索词';
       return;
     }
-    const archiveText=!retry&&typed&&!image&&!forceSearch?archive.parseShortcut(input):null;
+    const archiveText=!retry&&typed&&!image&&!forceSearch&&!opts.proactive?archive.parseShortcut(input):null;
     const archiveWriter=archive.writer();
     if(archiveText===''){
       $('chatInput').value='';
@@ -1267,10 +1297,10 @@
     }
     const clean = archiveText || input || '这张图里有什么？';
     if(clean.length>8000&&!retry&&!confirm('本次输入共 '+clean.length+' 字符，将完整发送，可能产生较高费用。继续发送？'))return;
-    if (appState.subtitleLang === 'off' && $('side').classList.contains('hidden')) openShortcut($('historyBtn'));
+    if (!isPetMode && appState.subtitleLang === 'off' && $('side').classList.contains('hidden')) openShortcut($('historyBtn'));
     const canRefer = followStage.canRefer;
     stopAllPlayback();
-    if (!retry) {
+    if (!retry && !opts.imageOverride && !opts.proactive) {
       hideMemoryNotice();
       window.ChatTools.clear();
     }
@@ -1341,6 +1371,13 @@
     const allowFollow = !retry && typed && !image && !forceSearch && !sessionStore.locked;
     const sceneRequest = await followStage.beforeSend(allowFollow ? input : '', replyId, canRefer);
     if (appState.activeReplyId !== replyId || appState.currentSessionId !== sess.id) return;
+    let desktopCtx = typeof opts.desktopContext === 'string' ? opts.desktopContext : '';
+    if (!desktopCtx && isPetMode && appState.settings?.ui?.pet_window_awareness !== false && !retry) {
+      try { desktopCtx = (await window.amadeus2.petActiveWindow())?.label || ''; } catch (_) {}
+    }
+    if (isPetMode && petCtl && !retry && !opts.proactive) {
+      window.amadeus2.petToggleInput?.(false);
+    }
     await window.amadeus2.chatSend({
       history: historyPayload.slice(-80),
       story: window.StoryTime.read(requestMessages.slice(0,-1),user.external?'':clean),
@@ -1359,7 +1396,43 @@
       recapSource:sess.recapSource, revision:window.SessionData.revision(sess),
       voice: appState.voiceEnabled,
       stageAside: appState.stageAside,
+      desktopContext: desktopCtx || undefined,
     }).catch(() => failReply({ replyId, message:'发送失败，请稍后重试' }));
+  }
+
+  async function triggerScreenVision(customPrompt = '') {
+    if (visionBusy || appState.chatBusy || sessionStore.locked) return;
+    if (!appState.settings?.deepseek?.has_key) {
+      if (isPetMode) {
+        setSubtitle('先に設定でAPIキーを入力してね。', '请先切回剧场模式在设置中填写主对话密钥。');
+      } else {
+        setStatus('ready', '请先在设置中填写主对话密钥');
+      }
+      return;
+    }
+    visionBusy = true;
+    setStatus('busy', '正在查看屏幕…');
+    try {
+      const cap = await window.amadeus2.petCaptureScreen();
+      if (!cap?.image) throw new Error('未能获取屏幕画面');
+      const winLabel = (appState.settings?.ui?.pet_window_awareness !== false && cap.windowInfo?.label)
+        ? cap.windowInfo.label : '';
+      const promptText = String(customPrompt || '').trim() || (
+        winLabel
+          ? `（看看我的屏幕，我现在打开着「${winLabel}」）顺便用自然简洁的口吻评论或提醒我一下吧。`
+          : '（看看我现在正在看的屏幕）用自然简洁的口吻跟我聊聊你看到了什么吧。'
+      );
+      await sendChat(promptText, null, false, { imageOverride: cap.image, desktopContext: winLabel });
+    } catch (err) {
+      const msg = err?.message || '截屏失败，请稍后重试';
+      setStatus('ready', msg);
+      if (isPetMode) setSubtitle('', msg);
+    } finally {
+      visionBusy = false;
+      if (isPetMode && petCtl && !speakingReply && !appState.chatBusy) {
+        petCtl.showBubbleTemporarily(3600);
+      }
+    }
   }
 
   function stopAllPlayback({leaving = false} = {}) {
@@ -1568,16 +1641,27 @@
       }
       const onStage = isCurrentSession && appState.subtitleMessage === meta.msgObj;
       if (streaming) {
-        if (!onStage || activeCaption?.meta !== meta) return;
+        if (!onStage) return;
+        const cleanLiveZh = zh && !/^台词?$/.test(zh) ? zh : '';
+        // 非语音模式（或未进入分段音频字幕）直接实时流式显示中文，避免长句干等整段完成
+        if (activeCaption?.meta !== meta) {
+          if (!cleanLiveZh) return;
+          setSubtitle(meta.msgObj.content, cleanLiveZh, finalAside, meta.msgObj);
+          sync.update();
+          return;
+        }
         const notes = (asideZh || '').split(/\s*／\s*/).slice(0,-1);
         const moreNotes = notes.length > (meta.notes?.length || 0);
         const moreLines = segments?.length > (meta.segments?.length || 0);
-        if (!moreLines && !moreNotes && !(speechComplete && !meta.speechComplete)) return;
+        const needEarlyPetZh = isPetMode && cleanLiveZh && !(meta.segments?.length);
+        if (!moreLines && !moreNotes && !(speechComplete && !meta.speechComplete) && !needEarlyPetZh) return;
         if (moreNotes) meta.notes = notes;
         if (moreLines) meta.segments = segments;
         if (speechComplete) meta.speechComplete = true;
-        setSubtitle(meta.msgObj.content, meta.speechComplete ? zh : (meta.segments || []).join(''),
-          meta.msgObj.asideJa, meta.msgObj);
+        const shownZh = meta.speechComplete
+          ? zh
+          : (meta.segments?.length ? meta.segments.join('') : cleanLiveZh);
+        setSubtitle(meta.msgObj.content, shownZh, meta.msgObj.asideJa, meta.msgObj);
         sync.update();
         return;
       }
@@ -1632,13 +1716,14 @@
       if (typeof payload?.epoch === 'number') currentTtsEpoch = payload.epoch;
       if (payload?.replyId && payload.replyId === speakingReply) {
         const meta = replyMeta.get(payload.replyId);
+        speakingReply = 0;
         if (meta?.started && activeCaption?.meta === meta) {
           meta.finished = true;
           refreshSpokenCaption();
         }
         cancelPendingCaption();
-        speakingReply = 0;
         if (moreAudio || payload.hadAudio === false && $('statusBadge').classList.contains('busy')) setStatus('ready', '在线待机');
+        if (isPetMode && petCtl) petCtl.showBubbleTemporarily(3600);
       }
       if (payload?.decodeFailures > 0) {
         setStatus('ready', payload.hadAudio ? '部分配音无法播放，文字已保留' : '音频解码失败，文字已保留');
@@ -1660,7 +1745,7 @@
 
     window.amadeus2.onTtsError(({ message }) => {
       console.warn('TTS 错误:', message);
-      setStatus('ready', '配音异常（文字正常）');
+      setStatus('ready', message ? `配音异常：${message}` : '配音异常（文字正常）');
     });
 
     window.amadeus2.onMemoryUpdated(({ memories, receipt }) => {
@@ -1678,10 +1763,10 @@
     });
   }
 
-  // ── 麦克风转写（SenseVoiceSmall）────────────────────────────────
+  // ── 麦克风转写（SenseVoiceSmall + 自动静音停录）─────────────────
   async function toggleMic() {
     const btn = $('micBtn');
-    if (appState.theatreMode || appState.micOpening || transcribing) return;
+    if (appState.micOpening || transcribing) return;
     const generation = ++micGeneration;
     const sessionId = appState.currentSessionId;
     const stale = () => generation !== micGeneration || sessionId !== appState.currentSessionId;
@@ -1729,13 +1814,35 @@
       return;
     }
 
+    const autoStop = appState.settings?.ui?.mic_auto_stop !== false;
     appState.micOpening = true;
     appState.micCancelPending = false;
     try {
       btn.classList.add('recording');
-      setStatus('busy', '正在录音（再次点击发送）…');
+      setStatus('busy', autoStop ? '正在聆听（说完自动发送）…' : '正在录音（再次点击发送）…');
       if (window.AmbientAudio) window.AmbientAudio.setDucking(true, 'mic');
-      const handle = await window.MicLib.startCapture();
+      let handle = null;
+      handle = await window.MicLib.startCapture({
+        autoStop,
+        silenceMs: 1500,
+        noSpeechTimeoutMs: 9000,
+        onSpeechStart: () => {
+          if (!handle || appState.micActive !== handle || stale()) return;
+          setStatus('busy', '正在听你说（说完自动发送）…');
+        },
+        onAutoStop: ({ reason } = {}) => {
+          if (!handle || appState.micActive !== handle || transcribing || stale()) return;
+          if (reason === 'timeout') {
+            appState.micActive = null;
+            btn.classList.remove('recording');
+            if (window.AmbientAudio) window.AmbientAudio.setDucking(false, 'mic');
+            handle.stop({ discard: true }).catch(() => {});
+            setStatus('ready', '未检测到人声');
+            return;
+          }
+          toggleMic();
+        },
+      });
       if (appState.micCancelPending) {
         appState.micCancelPending = false;
         btn.classList.remove('recording');
@@ -1847,8 +1954,111 @@
     }
   }
 
+  // ── 快捷键工具与同步 ──────────────────────────────────────────
+  const SHORTCUT_DEFAULTS = Object.freeze({
+    shortcut_pet_mode: 'Alt+Shift+P',
+    shortcut_pet_input: 'Alt+Shift+S',
+    shortcut_pet_vision: 'Alt+Shift+A',
+    shortcut_voice_input: 'Alt+Shift+V',
+    shortcut_attach_image: 'Ctrl+Shift+P',
+    shortcut_toggle_search: 'Ctrl+Shift+S',
+  });
+  const CODE_TO_KEY = Object.freeze({
+    Space: 'Space', Tab: 'Tab', Enter: 'Enter', Backspace: 'Backspace', Delete: 'Delete',
+    Insert: 'Insert', Home: 'Home', End: 'End', PageUp: 'PageUp', PageDown: 'PageDown',
+    ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right',
+    Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';',
+    Quote: '\'', Comma: ',', Period: '.', Slash: '/', Backquote: '`', Backslash: '\\',
+  });
+  let recordingShortcutBtn = null;
+
+  function getConfiguredShortcut(key) {
+    const ui = appState.settings?.ui;
+    if (ui && typeof ui[key] === 'string') return ui[key];
+    return SHORTCUT_DEFAULTS[key] || '';
+  }
+
+  function eventToAccelerator(e) {
+    if (!e) return '';
+    if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return '';
+    let main = '';
+    const code = e.code || '';
+    if (/^Key([A-Z])$/.test(code)) main = code.slice(3);
+    else if (/^Digit([0-9])$/.test(code)) main = code.slice(5);
+    else if (/^F([1-9]|1[0-2])$/.test(code)) main = code;
+    else if (Object.hasOwn(CODE_TO_KEY, code)) main = CODE_TO_KEY[code];
+    else if (/^[a-z0-9]$/i.test(e.key || '')) main = e.key.toUpperCase();
+    else return '';
+
+    const mods = [];
+    if (e.ctrlKey) mods.push('Ctrl');
+    if (e.altKey) mods.push('Alt');
+    if (e.shiftKey) mods.push('Shift');
+    if (e.metaKey) mods.push('Super');
+    return [...mods, main].join('+');
+  }
+
+  function setShortcutHint(msg, isWarn = false) {
+    const hint = $('shortcutHint');
+    if (!hint) return;
+    hint.textContent = msg;
+    hint.classList.toggle('warn', Boolean(isWarn));
+  }
+
+  function stopShortcutRecording() {
+    if (!recordingShortcutBtn) return;
+    const btn = recordingShortcutBtn;
+    recordingShortcutBtn = null;
+    btn.classList.remove('recording');
+    const sc = getConfiguredShortcut(btn.dataset.shortcutKey);
+    btn.textContent = sc || '未设置';
+    btn.classList.toggle('empty', !sc);
+  }
+
+  function syncShortcutLabels(ui = appState.settings?.ui) {
+    const read = (k) => (ui && typeof ui[k] === 'string' ? ui[k] : SHORTCUT_DEFAULTS[k]);
+    const scMode = read('shortcut_pet_mode');
+    const scInput = read('shortcut_pet_input');
+    const scVision = read('shortcut_pet_vision');
+    const scVoice = read('shortcut_voice_input');
+    const scImg = read('shortcut_attach_image');
+    const scSearch = read('shortcut_toggle_search');
+
+    for (const btn of document.querySelectorAll('.shortcut-recorder[data-shortcut-key]')) {
+      if (btn === recordingShortcutBtn) continue;
+      const sc = read(btn.dataset.shortcutKey);
+      btn.textContent = sc || '未设置';
+      btn.classList.toggle('empty', !sc);
+    }
+    if ($('petModeBtn')) {
+      const label = scMode ? `桌面模式（${scMode}）` : '桌面模式';
+      $('petModeBtn').title = label;
+      $('petModeBtn').setAttribute('aria-label', label);
+    }
+    if ($('petVisionBtn')) $('petVisionBtn').title = scVision ? `看看我的屏幕 (${scVision})` : '看看我的屏幕';
+    if ($('petChatBtn')) $('petChatBtn').title = scInput ? `打字对话 (${scInput})` : '打字对话';
+    if ($('petMicBtn')) $('petMicBtn').title = scVoice ? `语音输入 (${scVoice})` : '语音输入';
+    if ($('micBtn')) {
+      const auto = ui?.mic_auto_stop !== false;
+      const base = auto ? '语音输入：开口说完自动发送' : '语音输入：点击开始，再次点击发送';
+      $('micBtn').title = scVoice ? `${base}（${scVoice}）` : base;
+    }
+    if ($('attachImage')) $('attachImage').title = scImg ? `选择图片（${scImg}），也可以在输入框粘贴截图` : '选择图片，也可以在输入框粘贴截图';
+    if ($('quickSearch')) $('quickSearch').title = scSearch ? `切换联网模式（${scSearch}）` : '切换联网模式';
+    if ($('petShortcutSummary')) {
+      const parts = [
+        scMode ? `${scMode} 切模式` : '',
+        scInput ? `${scInput} 唤起输入` : '',
+        scVoice ? `${scVoice} 语音` : '',
+        scVision ? `${scVision} 看看屏幕` : '',
+      ].filter(Boolean);
+      $('petShortcutSummary').textContent = parts.length ? `快捷键：${parts.join(' · ')}` : '全局桌面快捷键已全部禁用';
+    }
+  }
+
   // ── 设置面板渲染 ──────────────────────────────────────────────
   function openPreference(key, focus = false) {
+    stopShortcutRecording();
     const entry = key && $('prefMenu').querySelector('[data-pref="' + key + '"]');
     const previous = $('prefMenu').querySelector('[aria-current="page"]');
     previous?.removeAttribute('aria-current');
@@ -1870,6 +2080,23 @@
 
   function syncPersonalHint() {
     $('memTidyHint').hidden = !$('memTidyCheck').checked || !appState.settings?.aux_llm?.enabled;
+  }
+
+  function syncSearchKeyFieldUi() {
+    const provider = $('cfgSearchProvider')?.value || 'free_bing';
+    const label = $('cfgSearchKeyLabel');
+    const input = $('cfgSearchKey');
+    if (!label || !input) return;
+    if (provider === 'free_bing') {
+      label.textContent = '搜索 API Key（免费免 Key 模式可不填）';
+      input.placeholder = '当前免费免 Key，无需填写（如需 DeepSeek 识图转述可填官方 Key）';
+    } else if (provider === 'tavily') {
+      label.textContent = 'Tavily API Key（每月 1000 次免费额度）';
+      input.placeholder = '已有密钥可留空，如 tvly-xxxxxxxx';
+    } else {
+      label.textContent = 'DeepSeek 官方 API Key（可选）';
+      input.placeholder = '留空保留，未单独配置时复用官方直连密钥';
+    }
   }
 
   function showReadyState(s) {
@@ -1923,10 +2150,16 @@
       }
     };
     window.ChatTools.configure(s);
-    $('cfgSearchMode').value = s.ui.search_mode;
+    $('cfgSearchMode').value = ['auto', 'manual', 'off'].includes(s.ui.search_mode) ? s.ui.search_mode : 'auto';
+    if ($('cfgSearchProvider')) {
+      $('cfgSearchProvider').value = ['free_bing', 'tavily', 'deepseek'].includes(s.ui.search_provider) ? s.ui.search_provider : 'free_bing';
+      syncSearchKeyFieldUi();
+    }
     $('cfgVision').value = s.ui.vision_provider;
     setBadge('searchStatus', s.search);
-    if (s.search.has_key && !s.search.dedicated) $('searchStatus').textContent = '复用官方直连密钥';
+    if (s.search.free) $('searchStatus').textContent = '免费免 Key';
+    else if (s.search.provider === 'tavily' && s.search.has_key) $('searchStatus').textContent = 'Tavily 已配置';
+    else if (s.search.has_key && !s.search.dedicated) $('searchStatus').textContent = '复用官方直连密钥';
     setBadge('dsStatus', s.deepseek);
     if ($('auxStatus') && s.aux_llm) setBadge('auxStatus', s.aux_llm);
     setBadge('fishStatus', s.fish);
@@ -1941,6 +2174,7 @@
       $('cfgAuxModel').value = s.aux_llm.model || 'deepseek-flash';
       if ($('cfgAuxThinking')) $('cfgAuxThinking').value = ['off', 'disabled', 'low', 'high', 'max'].includes(s.aux_llm.thinking) ? s.aux_llm.thinking : 'off';
     }
+    if ($('cfgFishUrl')) $('cfgFishUrl').value = s.fish.url || 'https://api.fish.audio/v1/tts';
     $('cfgFishRef').value = s.fish.reference_id || '';
     $('cfgFishModel').value = s.fish.model || '';
     $('fishModels').replaceChildren(...s.fish.model_options.map((id) =>
@@ -1960,6 +2194,7 @@
     $('voiceToggleBtn').classList.toggle('active', appState.voiceEnabled);
     appState.stageAside = !(s.ui && s.ui.stage_aside === false);
     $('prefVoice').checked = appState.voiceEnabled;
+    if ($('prefMicAutoStop')) $('prefMicAutoStop').checked = s.ui?.mic_auto_stop !== false;
     $('prefAside').checked = appState.stageAside;
     $('parameterActing').checked = s.ui.parameter_acting === true;
     $('linkCues').checked = s.ui.link_cues === true;
@@ -1976,6 +2211,13 @@
     appState.bgmTrack = (s.ui && typeof s.ui.bgm_track === 'string') ? s.ui.bgm_track : '';
     appState.bgmMode = (s.ui && ['order', 'shuffle', 'single'].includes(s.ui.bgm_mode)) ? s.ui.bgm_mode : 'order';
     syncAmbientUi();
+    if ($('cfgPetTop')) $('cfgPetTop').checked = s.ui?.pet_always_on_top !== false;
+    if ($('cfgPetAutoStart')) $('cfgPetAutoStart').checked = Boolean(s.ui?.pet_autostart);
+    if ($('cfgPetGaze')) $('cfgPetGaze').checked = s.ui?.pet_gaze_global !== false;
+    if ($('cfgPetTouch')) $('cfgPetTouch').checked = s.ui?.pet_touch_enabled !== false;
+    if ($('cfgPetWindowAware')) $('cfgPetWindowAware').checked = s.ui?.pet_window_awareness !== false;
+    if ($('cfgPetProactive')) $('cfgPetProactive').value = String([0, 30, 45, 60, 90].includes(Number(s.ui?.pet_proactive_minutes)) ? Number(s.ui.pet_proactive_minutes) : 45);
+    syncShortcutLabels(s.ui);
   }
 
   // ── 绑定 UI 交互 ─────────────────────────────────────────────
@@ -1993,7 +2235,14 @@
     }
     $('prefBack').onclick = () => openPreference(null, true);
     $('prefVoice').onchange = () => $('voiceToggleBtn').click();
+    $('prefMicAutoStop')?.addEventListener('change', () => {
+      const on = Boolean($('prefMicAutoStop').checked);
+      if (appState.settings?.ui) appState.settings.ui.mic_auto_stop = on;
+      syncShortcutLabels(appState.settings?.ui);
+      saveUiPatch({ mic_auto_stop: on });
+    });
     $('prefAside').onchange = () => $('asideToggleBtn').click();
+    $('cfgSearchProvider')?.addEventListener('change', syncSearchKeyFieldUi);
     $('pref-models').oninput = () => {
       $('prefMenu').querySelector('[data-pref="models"] small').textContent = '有尚未保存的修改';
     };
@@ -2035,6 +2284,152 @@
       if (available.length > 1) followStage.selectOutfit(available[(available.indexOf(appState.outfit) + 1) % available.length]);
     });
     $('theatreBtn').addEventListener('click', () => toggleTheatreMode());
+    $('petModeBtn')?.addEventListener('click', () => window.amadeus2.petSetMode('pet'));
+    $('prefEnterPetBtn')?.addEventListener('click', () => window.amadeus2.petSetMode('pet'));
+    $('petBackBtn')?.addEventListener('click', () => window.amadeus2.petSetMode('theater'));
+    $('petChatBtn')?.addEventListener('click', () => {
+      window.amadeus2.petToggleInput?.();
+    });
+    $('petMicBtn')?.addEventListener('click', () => $('micBtn')?.click());
+    $('petVisionBtn')?.addEventListener('click', () => triggerScreenVision());
+    const syncPetVoiceStatus = (st) => {
+      const el = $('petVoiceStatus');
+      const btn = $('petVoiceGenBtn');
+      if (!el || !st) return;
+      if (!st.configured) el.textContent = '请先配置 Fish 密钥与声线 ID';
+      else if (st.generating) el.textContent = `正在生成 ${st.ready}/${st.total}…`;
+      else el.textContent = st.ready >= st.total ? `已就绪 ${st.ready}/${st.total}（本地缓存）` : `已缓存 ${st.ready}/${st.total}`;
+      if (btn) btn.disabled = !st.configured || Boolean(st.generating);
+    };
+    $('petVoiceGenBtn')?.addEventListener('click', async () => {
+      if ($('petVoiceGenBtn')) $('petVoiceGenBtn').disabled = true;
+      const st = await window.amadeus2.petVoicePregenerate().catch(() => null);
+      if (st) syncPetVoiceStatus(st);
+    });
+    window.amadeus2.onPetVoiceProgress?.(syncPetVoiceStatus);
+    window.amadeus2.petVoiceStatus?.().then(syncPetVoiceStatus).catch(() => {});
+    $('cfgPetTop')?.addEventListener('change', () => window.amadeus2.petSetAlwaysOnTop($('cfgPetTop').checked));
+    $('cfgPetAutoStart')?.addEventListener('change', async () => {
+      const wanted = $('cfgPetAutoStart').checked;
+      const res = await window.amadeus2.petSetAutoStart?.(wanted).catch(() => null);
+      if (!res?.ok) $('cfgPetAutoStart').checked = !wanted;
+    });
+    $('cfgPetGaze')?.addEventListener('change', () => window.amadeus2.petSetGazeGlobal($('cfgPetGaze').checked));
+    $('cfgPetTouch')?.addEventListener('change', () => saveUiPatch({ pet_touch_enabled: $('cfgPetTouch').checked }));
+    $('cfgPetWindowAware')?.addEventListener('change', () => saveUiPatch({ pet_window_awareness: $('cfgPetWindowAware').checked }));
+    $('cfgPetProactive')?.addEventListener('change', () => saveUiPatch({ pet_proactive_minutes: Number($('cfgPetProactive').value) || 0 }));
+
+    // 快捷键自定义录制
+    const applyShortcutsPatch = async (patch, successMsg) => {
+      const res = await window.amadeus2.petSetShortcuts?.(patch).catch(() => null);
+      if (!res?.ok) {
+        setShortcutHint(res?.error || '快捷键保存失败', true);
+        syncShortcutLabels();
+        return false;
+      }
+      if (res.ui && appState.settings) {
+        appState.settings.ui = { ...appState.settings.ui, ...res.ui };
+      }
+      syncShortcutLabels(appState.settings?.ui);
+      if (res.failed?.length) {
+        const list = res.failed.map((f) => `${f.label}（${f.shortcut}）`).join('、');
+        setShortcutHint(`已保存，但以下全局快捷键可能已被其他软件占用：${list}`, true);
+      } else {
+        setShortcutHint(successMsg || '快捷键已保存并立即生效');
+      }
+      return true;
+    };
+
+    for (const btn of document.querySelectorAll('.shortcut-recorder[data-shortcut-key]')) {
+      btn.addEventListener('click', () => {
+        if (recordingShortcutBtn === btn) {
+          stopShortcutRecording();
+          setShortcutHint('已取消修改');
+          return;
+        }
+        stopShortcutRecording();
+        recordingShortcutBtn = btn;
+        btn.classList.add('recording');
+        btn.classList.remove('empty');
+        btn.textContent = '请按下组合键…';
+        setShortcutHint('按下目标组合键即可保存；Backspace 清空禁用，Esc 取消。');
+      });
+    }
+    $('resetShortcutsBtn')?.addEventListener('click', async () => {
+      stopShortcutRecording();
+      await applyShortcutsPatch({ ...SHORTCUT_DEFAULTS }, '已恢复全部默认快捷键');
+    });
+    document.addEventListener('pointerdown', (e) => {
+      if (recordingShortcutBtn && !e.target.closest('.shortcut-recorder')) {
+        stopShortcutRecording();
+      }
+    });
+    window.addEventListener('keydown', async (e) => {
+      if (!recordingShortcutBtn) return;
+      if (e.isComposing || e.repeat) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)) return;
+      const btn = recordingShortcutBtn;
+      const key = btn.dataset.shortcutKey;
+      if (e.key === 'Escape' && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        stopShortcutRecording();
+        setShortcutHint('已取消修改');
+        return;
+      }
+      if ((e.key === 'Backspace' || e.key === 'Delete') && !e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey) {
+        stopShortcutRecording();
+        await applyShortcutsPatch({ [key]: '' }, '已清空并禁用该快捷键');
+        return;
+      }
+      const accel = eventToAccelerator(e);
+      if (!accel) {
+        setShortcutHint('不支持该按键，请改用字母、数字或功能键组合', true);
+        return;
+      }
+      const hasPrimaryMod = e.ctrlKey || e.altKey || e.metaKey;
+      const isFKey = /^F([1-9]|1[0-2])$/.test(accel);
+      if (!hasPrimaryMod && !isFKey) {
+        setShortcutHint('请使用带 Ctrl / Alt / Win 的组合键，或单独使用 F1–F12 功能键', true);
+        return;
+      }
+      stopShortcutRecording();
+      await applyShortcutsPatch({ [key]: accel }, `已设为 ${accel} 并立即生效`);
+    }, true);
+
+    window.amadeus2.onPetCursor?.((pt) => {
+      if (!isPetMode) return;
+      if (appState.settings?.ui?.pet_gaze_global === false) return;
+      window.StageL2D.setExternalPointer(pt?.x, pt?.y);
+    });
+    window.amadeus2.onPetCommand?.((cmd) => {
+      if (!cmd || !cmd.action) return;
+      if (cmd.action === 'vision') triggerScreenVision(cmd.prompt || '');
+      else if (cmd.action === 'send-text' && cmd.text) {
+        sendChat(cmd.text, null, true);
+      } else if (cmd.action === 'toggle-mic') {
+        $('micBtn')?.click();
+      } else if (cmd.action === 'toggle-input') {
+        window.amadeus2.petToggleInput?.(cmd.open);
+      } else if (cmd.action === 'focus-input') {
+        $('chatInput')?.focus();
+      } else if (cmd.action === 'outfit' && cmd.outfit) {
+        applyOutfit(cmd.outfit, true).then?.(() => setTimeout(() => petCtl?.syncLayout?.(), 160));
+      } else if (cmd.action === 'sync-layout') {
+        petCtl?.syncLayout?.();
+      } else if (cmd.action === 'pet-zoom-extra') {
+        window.StageL2D.setPetExtraZoom?.(cmd.zoom);
+        setTimeout(() => petCtl?.syncLayout?.(), 40);
+      } else if (cmd.action === 'toolbar-pos') {
+        if (Number.isFinite(cmd.right)) document.documentElement.style.setProperty('--pet-tb-right', `${Math.round(cmd.right)}px`);
+        if (Number.isFinite(cmd.bottom)) document.documentElement.style.setProperty('--pet-tb-bottom', `${Math.round(cmd.bottom)}px`);
+      } else if (cmd.action === 'toggle-arms') {
+        $('armsToggleBtn')?.click();
+      } else if (cmd.action === 'open-settings' && !isPetMode) {
+        openShortcut($('settingsBtn'));
+        if (cmd.page) openPreference(cmd.page, true);
+      }
+    });
 
     // 在舞台上保留 Tab 快捷键。侧栏和输入区内允许正常键盘导航。
     window.addEventListener('keydown', (e) => {
@@ -2065,13 +2460,20 @@
     $('searchRetry').onclick = () => changeLastTurn('search');
     $('quickSearch').onchange = event => setQuickSearch(event.target.value);
     window.addEventListener('keydown', event => {
-      if (appState.theatreMode || (appState.activeTab !== 'chat' && document.activeElement !== $('chatInput')) || !event.ctrlKey || !event.shiftKey || event.repeat || event.isComposing) return;
-      if (event.code === 'KeyP') {
+      if (recordingShortcutBtn) return;
+      if (appState.theatreMode || (appState.activeTab !== 'chat' && document.activeElement !== $('chatInput')) || event.repeat || event.isComposing) return;
+      const accel = eventToAccelerator(event);
+      if (!accel) return;
+      const imgSc = getConfiguredShortcut('shortcut_attach_image');
+      const searchSc = getConfiguredShortcut('shortcut_toggle_search');
+      if (imgSc && accel === imgSc) {
         event.preventDefault();
         $('attachImage').click();
-      } else if (event.code === 'KeyS') {
+      } else if (searchSc && accel === searchSc) {
         event.preventDefault();
-        setQuickSearch(window.ChatTools.get().mode === 'manual' ? 'off' : 'manual');
+        const order = ['auto', 'manual', 'off'];
+        const cur = window.ChatTools.get().mode;
+        setQuickSearch(order[(order.indexOf(cur) + 1) % order.length]);
       }
     });
     $('sendBtn').addEventListener('click', () => sendChat($('chatInput').value));
@@ -2334,6 +2736,7 @@
           thinking: ($('cfgAuxThinking') && $('cfgAuxThinking').value) || 'off',
         } : undefined,
         fish: {
+          url: ($('cfgFishUrl') && $('cfgFishUrl').value.trim()) || 'https://api.fish.audio/v1/tts',
           api_key: $('cfgFishKey').value.trim(),
           reference_id: $('cfgFishRef').value.trim(),
           model: $('cfgFishModel').value.trim() || 's3-pro-free',
@@ -2343,13 +2746,16 @@
         },
         ui: {
           search_mode: $('cfgSearchMode').value,
+          search_provider: $('cfgSearchProvider') ? $('cfgSearchProvider').value : 'free_bing',
           vision_provider: $('cfgVision').value,
           subtitle_lang: $('cfgSubLang').value,
           subtitle_sync: $('cfgSubSync').value,
         },
       };
       const models = appState.settings.fish.model_options;
-      if (models.length && !models.includes(patch.fish.model)) {
+      let fishOfficial = true;
+      try { fishOfficial = new URL(patch.fish.url).hostname.replace(/\.$/, '') === 'api.fish.audio'; } catch (_) {}
+      if (fishOfficial && models.length && !models.includes(patch.fish.model)) {
         $('cfgFishModel').closest('details').open = true;
         $('settingsFeedback').textContent = 'Fish Audio 型号未识别，未保存。请选择列表中的型号，免费版为 s3-pro-free。';
         $('cfgFishModel').focus();
@@ -2396,8 +2802,8 @@
 
       appState.paths = paths;
       appState.character = character;
-      document.title = 'Amadeus Community · ' + character.name;
-      $('chatInput').placeholder = '和' + character.name + '说点什么…';
+      document.title = 'Amadeus Desktop · ' + character.name;
+      $('chatInput').placeholder = isPetMode ? '说点什么…' : ('和' + character.name + '说点什么…');
       $('profileIdentity').textContent = character.name+' · '+character.id;
       appState.memories = Array.isArray(mems) ? mems : [];
 
@@ -2453,6 +2859,48 @@
         syncAmbientUi();
       }
 
+      const playTouchReaction = async (reaction) => {
+        setSubtitle(reaction.ja, reaction.zh, '', null);
+        if (!appState.voiceEnabled || !reaction.id) return;
+        try {
+          const clip = await window.amadeus2.petTouchVoice(reaction.id);
+          if (clip?.cached && clip.b64 && !appState.chatBusy) {
+            timeline.clear();
+            moreAudio = false;
+            timeline.play([{
+              id: `touch_${clip.id}_${Date.now()}`,
+              text: clip.text || reaction.ja,
+              emotion: clip.emotion || reaction.emo,
+              b64: clip.b64,
+              segment: 0,
+            }]).catch(() => {});
+          }
+        } catch (_) {}
+      };
+      let stageHeadStreak = 0;
+      let stageHeadTimer = null;
+      let stageLastTapAt = 0;
+      const handleStageTap = ({ relX, relY, outfit, isRedTie }) => {
+        if (isPetMode || appState.chatBusy || visionBusy) return;
+        if (appState.settings?.ui?.pet_touch_enabled === false) return;
+        const now = Date.now();
+        if (now - stageLastTapAt < 280) return;
+        stageLastTapAt = now;
+        const rApi = window.PetReactions;
+        if (!rApi) return;
+        const zone = rApi.classifyTouchZone(relX, relY, { outfit, isRedTie });
+        if (zone === 'head') {
+          stageHeadStreak++;
+          clearTimeout(stageHeadTimer);
+          stageHeadTimer = setTimeout(() => { stageHeadStreak = 0; }, 12000);
+        } else {
+          stageHeadStreak = 0;
+        }
+        const reaction = rApi.pickReaction(zone, stageHeadStreak);
+        window.StageL2D.triggerPetReaction(reaction.emo);
+        playTouchReaction(reaction);
+      };
+
       const modelKeys = Object.keys(paths.models);
       let problem = !modelKeys.length ? '当前为无模型模式。聊天、语音和日记可独立使用。接入方法见 docs/LIVE2D.md。'
         : !paths.runtimeReady ? '缺少本地渲染库，暂用无模型模式。请查看 docs/LIVE2D.md。' : '';
@@ -2463,10 +2911,12 @@
             character,
             outfit: modelKeys.includes(appState.outfit) ? appState.outfit :
               (modelKeys.includes(character.live2d.default_outfit) ? character.live2d.default_outfit : modelKeys[0]),
-            camera: appState.camera,
+            camera: isPetMode ? 'pet' : appState.camera,
+            petMode: isPetMode,
             parameterActing: $('parameterActing').checked,
             getMouthLevel: () => timeline.getLevel(),
             onArmsChange: syncArmsUi,
+            onCanvasTap: handleStageTap,
           });
         } catch {
           problem='模型加载失败，仍可对话。请运行 npm run check:model 检查资源。';
@@ -2497,6 +2947,34 @@
       appState.outfit = window.StageL2D.getState().outfit;
       if (!problem) updateOutfitButtons();
       renderCurrentSessionMessages(true);
+
+      if (isPetMode && window.PetController) {
+        petCtl = window.PetController.create({
+          stage: window.StageL2D,
+          api: window.amadeus2,
+          getSettings: () => appState.settings?.ui || {},
+          isBusy: () => appState.chatBusy || visionBusy,
+          onTouchLine: (reaction) => playTouchReaction(reaction),
+          onProactive: async () => {
+            if (!appState.settings?.deepseek?.has_key) return;
+            let winLabel = '';
+            if (appState.settings?.ui?.pet_window_awareness !== false) {
+              try { winLabel = (await window.amadeus2.petActiveWindow())?.label || ''; } catch (_) {}
+            }
+            const prompt = winLabel
+              ? `（我一直在桌面旁陪着对方，注意到对方正打开着「${winLabel}」）主动说一两句简短自然的关心或轻微吐槽吧，提醒喝水或休息一下也可以。`
+              : '（在桌面上陪着对方一阵子了，有一段时间没说话）主动用简短自然的一两句话跟对方打个招呼，或提醒休息喝水吧。';
+            sendChat(prompt, null, false, { proactive: true, desktopContext: winLabel });
+          },
+        });
+        window.petCtl = petCtl;
+        requestAnimationFrame(() => {
+          requestAnimationFrame(() => {
+            petCtl?.syncLayout?.();
+            window.amadeus2.petReady();
+          });
+        });
+      }
 
       showReadyState(settings);
     } catch (err) {

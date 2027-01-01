@@ -50,12 +50,14 @@ const DEFAULTS = {
   },
   search: { api_key: '' },
   ui: {
-    search_mode: 'manual',
+    search_mode: 'auto', // auto | manual | off
+    search_provider: 'free_bing', // free_bing | tavily | deepseek
     vision_provider: 'primary',
     subtitle_lang: 'zh', // zh | zh_only | both | ja | off
     subtitle_size: 'standard', // small | standard | large
     subtitle_sync: 'sync', // sync | brief | instant
     voice_enabled: false,
+    mic_auto_stop: true,
     stage_aside: true,
     link_cues: false,
     parameter_acting: false,
@@ -73,6 +75,21 @@ const DEFAULTS = {
     bgm_volume: 0.22,
     bgm_track: '',
     bgm_mode: 'order',
+    pet_always_on_top: true,
+    pet_autostart: false,
+    pet_gaze_global: true,
+    pet_touch_enabled: true,
+    pet_proactive_minutes: 45,
+    pet_window_awareness: true,
+    pet_x: -1,
+    pet_y: -1,
+    pet_scale: 1.0,
+    shortcut_pet_mode: 'Alt+Shift+P',
+    shortcut_pet_input: 'Alt+Shift+S',
+    shortcut_pet_vision: 'Alt+Shift+A',
+    shortcut_voice_input: 'Alt+Shift+V',
+    shortcut_attach_image: 'Ctrl+Shift+P',
+    shortcut_toggle_search: 'Ctrl+Shift+S',
   },
 };
 
@@ -177,7 +194,8 @@ async function readSettings() {
 
 function activate(own) {
   cache = deepMerge(structuredClone(DEFAULTS), own);
-  if (cache.ui.search_mode !== 'off') cache.ui.search_mode = 'manual';
+  if (!['auto', 'manual', 'off'].includes(cache.ui.search_mode)) cache.ui.search_mode = 'auto';
+  if (!['free_bing', 'tavily', 'deepseek'].includes(cache.ui.search_provider)) cache.ui.search_provider = 'free_bing';
 }
 async function initialize() {
   try { activate(await readSettings()); }
@@ -190,9 +208,18 @@ function load() {
 
 function getSafePublic() {
   const s = load();
+  const searchProvider = ['free_bing', 'tavily', 'deepseek'].includes(s.ui.search_provider) ? s.ui.search_provider : 'free_bing';
+  const searchReady = searchProvider === 'free_bing'
+    ? true
+    : (searchProvider === 'tavily' ? Boolean(s.search.api_key) : Boolean(searchKey(s)));
   return {
     unreadable: Boolean(s.unreadable),
-    search: { has_key: Boolean(searchKey(s)), dedicated: Boolean(s.search.api_key) },
+    search: {
+      provider: searchProvider,
+      has_key: searchReady,
+      free: searchProvider === 'free_bing',
+      dedicated: Boolean(s.search.api_key),
+    },
     deepseek: {
       base_url: s.deepseek.base_url,
       model: s.deepseek.model,
@@ -210,7 +237,7 @@ function getSafePublic() {
     fish: {
       url: s.fish.url,
       model: s.fish.model,
-      model_options: isFishApi(s.fish.url) ? [...FISH_MODELS] : [],
+      model_options: [...FISH_MODELS],
       reference_id: s.fish.reference_id,
       has_key: Boolean(s.fish.api_key),
     },
@@ -252,7 +279,8 @@ async function saveOne(patch) {
     }
   }
   const nextOwn = deepMerge(own, cleanPatch);
-  if (nextOwn.ui?.search_mode && nextOwn.ui.search_mode !== 'off') nextOwn.ui.search_mode = 'manual';
+  if (nextOwn.ui?.search_mode && !['auto', 'manual', 'off'].includes(nextOwn.ui.search_mode)) nextOwn.ui.search_mode = 'auto';
+  if (nextOwn.ui?.search_provider && !['free_bing', 'tavily', 'deepseek'].includes(nextOwn.ui.search_provider)) nextOwn.ui.search_provider = 'free_bing';
   if (cleanPatch.fish) {
     checkFishModel(nextOwn.fish.url, nextOwn.fish.model ?? DEFAULTS.fish.model);
   }

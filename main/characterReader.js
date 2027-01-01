@@ -88,9 +88,16 @@ function read(file = local) {
   const stat = fs.lstatSync(file, {throwIfNoEntry:false});
   if (!stat) {
     const result = readTemplate();
-    const entry = 'normal/model.model3.json';
-    if (file === local && !Object.hasOwn(result.live2d.models,'normal') &&
-        fs.existsSync(path.join(root,'assets','live2d',entry))) result.live2d.models.normal = entry;
+    if (file === local) {
+      const candidates = new Set(['normal', ...Object.keys(result.live2d.outfits || {})]);
+      for (const id of candidates) {
+        const entry = `${id}/model.model3.json`;
+        if (!Object.hasOwn(result.live2d.models, id) &&
+            fs.existsSync(path.join(root, 'assets', 'live2d', entry))) {
+          result.live2d.models[id] = entry;
+        }
+      }
+    }
     return result;
   }
   if (!stat.isFile() || stat.size > 256000) throw Error('角色卡应为小于 256 KB 的普通文件');

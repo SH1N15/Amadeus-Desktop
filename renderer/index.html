@@ -3,9 +3,10 @@
 <head>
   <meta charset="UTF-8">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' file: 'unsafe-eval'; style-src 'self' file: 'unsafe-inline'; img-src file: data: blob:; media-src file: blob:; connect-src file: blob: data:; worker-src blob:; base-uri 'none'; form-action 'none'">
-  <title>Amadeus Community</title>
+  <title>Amadeus Desktop</title>
   <link rel="stylesheet" href="style.css">
   <link rel="stylesheet" href="glow.css">
+  <link rel="stylesheet" href="pet.css">
 </head>
 <body>
   <!-- 暖光主舞台，常驻输入与双语字幕 -->
@@ -33,9 +34,16 @@
         <button id="wardrobeBtn" title="衣橱" aria-label="衣橱" data-panel="outfit" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 4C9 8 15 8 16 4l6 3-2 5-3-1v9H7v-9l-3 1-2-5z"/></svg></button>
         <button id="soundBtn" title="声音" aria-label="声音" data-panel="sound" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4m4-8v12m5-15v18m5-15v12m4-8v4"/></svg></button>
         <button id="settingsBtn" title="设置" aria-label="设置" data-panel="settings" aria-controls="side" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h7m4 0h5M4 17h4m4 0h8M11 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 17a2 2 0 1 0 4 0 2 2 0 1 0-4 0"/></svg></button>
+        <button id="petModeBtn" title="桌面模式（Alt+Shift+P）" aria-label="桌面模式（Alt+Shift+P）"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/><circle cx="16.5" cy="11.5" r="2.2"/></svg></button>
         <button id="theatreBtn" title="纯陪伴（Tab）" aria-label="纯陪伴（Tab）" aria-pressed="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 10V5h5m6 0h5v5m0 4v5h-5M9 19H4v-5"/></svg></button>
       </nav>
     </header>
+    <div id="petToolbar" aria-label="桌面快捷操作">
+      <div id="petDragBtn" class="pet-drag-handle" role="button" title="按住拖动位置" aria-label="按住拖动位置"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3"/></svg></div>
+      <button type="button" id="petMicBtn" title="语音输入 (Alt+Shift+V)" aria-label="语音输入"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a3 3 0 0 0-3 3v5a3 3 0 0 0 6 0V6a3 3 0 0 0-3-3M5 10v1a7 7 0 0 0 14 0v-1M12 18v3M9 21h6"/></svg></button>
+      <button type="button" id="petVisionBtn" title="看看我的屏幕 (Alt+Shift+A)" aria-label="看看我的屏幕"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/></svg></button>
+      <button type="button" id="petChatBtn" title="打字对话 (Alt+Shift+S)" aria-label="对话"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v11H9l-5 4z"/></svg></button>
+    </div>
     <div id="followNotice" hidden>
       <span id="followText" role="status"></span>
       <button type="button" id="followAction"></button>
@@ -76,7 +84,7 @@
         <div class="inputrow">
           <div class="compose-tools">
             <button id="attachImage" aria-label="选择图片"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4h14q2 0 2 2v12q0 2-2 2H5q-2 0-2-2V6q0-2 2-2M3 17l5-5 4 4 4-5 5 6M13 9a1 1 0 1 0-2 0 1 1 0 1 0 2 0"/></svg></button>
-            <button id="searchOnce" aria-pressed="false" aria-label="仅本次联网搜索" title="仅本次将输入的文字作为搜索词发送至 DeepSeek"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3c-5 4-5 14 0 18 5-4 5-14 0-18"/></svg></button>
+            <button id="searchOnce" aria-pressed="false" aria-label="仅本次联网搜索" title="仅本次强制联网检索"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M3 12h18M12 3c-5 4-5 14 0 18 5-4 5-14 0-18"/></svg></button>
           </div>
           <textarea id="chatInput" rows="1" placeholder="和朋友说点什么…" aria-label="对话输入" title="Enter 发送，Shift+Enter 换行。输入「记住：…」可永久记下" autocomplete="off" spellcheck="false"></textarea>
           <div class="compose-tools">
@@ -147,11 +155,12 @@
       <div id="turnActions" hidden>
         <button id="recallTurn" title="撤回最后一轮，放回输入框">撤回</button>
         <button id="retryTurn" title="新答和译文保存成功后替换原答">重新生成</button>
-        <button id="searchRetry" title="将上次输入的文字交给 DeepSeek 搜索后重答">联网重答</button>
+        <button id="searchRetry" title="将上次输入的文字联网搜索后重答">联网重答</button>
       </div>
       <div class="chat-options">
         <button id="subtitleToggleBtn" class="mini-btn" title="切换舞台字幕（双语 / 仅中文 / 隐藏）">字幕：双语</button>
         <select id="quickSearch" aria-label="联网搜索模式" title="切换联网模式（Ctrl+Shift+S）">
+          <option value="auto">自动联网</option>
           <option value="manual">手动联网</option>
           <option value="off">联网关</option>
         </select>
@@ -379,6 +388,14 @@
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 8h18M3 16h18M8 5v6m8 2v6"/></svg>
             <span>模型与服务<small>主对话、辅助模型、联网和语音服务</small></span>
           </button>
+          <button data-pref="pet" aria-controls="pref-pet">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="14" rx="2"/><path d="M8 20h8M12 18v2"/><circle cx="16.5" cy="11.5" r="2.2"/></svg>
+            <span>桌面陪伴<small>透明置顶、全局视线、触摸与屏幕感知</small></span>
+          </button>
+          <button data-pref="shortcuts" aria-controls="pref-shortcuts">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="6" width="19" height="12" rx="2.5"/><path d="M6.5 10h1.5m3 0h1.5m3 0h1.5M6.5 14h11"/></svg>
+            <span>快捷键<small>自定义全局桌面与剧场快捷键</small></span>
+          </button>
           <button data-pref="advanced" aria-controls="pref-advanced">
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v14H4zM3 3h18M8 10h8m-8 5h5"/></svg>
             <span>高级设置<small>运行记录与开源许可</small></span>
@@ -406,6 +423,8 @@
         </section>
         <section id="pref-voice" class="pref-page" hidden>
           <label class="switch-row">播放角色的声音<input type="checkbox" id="prefVoice"></label>
+          <label class="switch-row">说完自动结束录音<input type="checkbox" id="prefMicAutoStop" checked></label>
+          <p class="hint">开启后开口说完停顿约 1.5 秒会自动识别并发送，也可再次按键提前结束。</p>
           <label class="switch-row">微旁白<input type="checkbox" id="prefAside"></label>
           <p class="hint">微旁白会在对白旁写下简短的神态和动作。</p>
           <div class="field">
@@ -507,15 +526,24 @@
             <summary>联网与识图<span id="searchStatus"></span></summary>
             <div class="provider-fields">
               <div class="field">
-              <label for="cfgSearchMode">联网搜索</label>
+              <label for="cfgSearchMode">联网搜索模式</label>
               <select id="cfgSearchMode">
-              <option value="manual">手动 · 搜一下或联网重答</option>
+              <option value="auto">自动 · 助手按需联网（也可手动搜一下）</option>
+              <option value="manual">手动 · 仅点「搜一下」或「联网重答」</option>
               <option value="off">关闭联网搜索</option>
               </select>
               </div>
               <div class="field">
-              <label for="cfgSearchKey">DeepSeek 官方 API Key（可选）</label>
-              <input id="cfgSearchKey" type="password" autocomplete="off" placeholder="留空保留，未单独配置时复用官方直连密钥">
+              <label for="cfgSearchProvider">联网搜索引擎</label>
+              <select id="cfgSearchProvider">
+              <option value="free_bing">免费免 Key（必应搜索，开箱即用）</option>
+              <option value="tavily">Tavily（每月 1000 次免费额度，需 Key）</option>
+              <option value="deepseek">DeepSeek 官方搜索（需官方 Key）</option>
+              </select>
+              </div>
+              <div class="field">
+              <label for="cfgSearchKey" id="cfgSearchKeyLabel">搜索 API Key（免费免 Key 模式可不填）</label>
+              <input id="cfgSearchKey" type="password" autocomplete="off" placeholder="当前免费免 Key，无需填写">
               </div>
               <div class="field">
               <label for="cfgVision">图片识别服务</label>
@@ -524,7 +552,7 @@
               <option value="deepseek">DeepSeek 看图后转述给主模型</option>
               </select>
               </div>
-              <p class="hint">只有「搜一下」和「联网重答」会将问题文字发给 DeepSeek 搜索。关闭搜索仍可识图。主模型直接接收本轮图片。选择 DeepSeek 转述时，主模型只收到图片描述。搜索与识图可能计费。</p>
+              <p class="hint">默认免 Key；追求更好摘要可选 Tavily（免费额度）。主模型看图不依赖搜索 Key。</p>
             </div>
           </details>
           <details class="fold-row provider">
@@ -535,9 +563,12 @@
               <input id="cfgFishKey" type="password" autocomplete="off" placeholder="无需修改可留空">
               </div>
               <div class="field">
+              <label><span>接口地址</span></label>
+              <input id="cfgFishUrl" type="text" placeholder="https://api.fish.audio/v1/tts">
+              </div>
+              <div class="field">
               <label><span>声线 ID</span></label>
               <input id="cfgFishRef" type="text" placeholder="填写你有权使用的声线 ID">
-              <p class="hint">配音文档可预填声线 ID，这里保存的设置优先。请使用已获授权的声线。</p>
               </div>
               <div class="field">
               <label><span>模型</span></label>
@@ -556,10 +587,68 @@
             </div>
           </details>
         </section>
+        <section id="pref-pet" class="pref-page" hidden>
+          <button type="button" id="prefEnterPetBtn" class="opt-btn active" style="width:100%;margin-bottom:10px;">切换到桌面模式</button>
+          <label class="switch-row">开机自动启动（直接进入桌面模式）<input type="checkbox" id="cfgPetAutoStart"></label>
+          <label class="switch-row">桌面窗口置顶显示<input type="checkbox" id="cfgPetTop" checked></label>
+          <label class="switch-row">全局鼠标眼神跟随<input type="checkbox" id="cfgPetGaze" checked></label>
+          <label class="switch-row">触摸互动反应（摸头 / 戳脸 / 拉领带）<input type="checkbox" id="cfgPetTouch" checked></label>
+          <label class="switch-row">桌面窗口感知（主动搭话/看屏时读取）<input type="checkbox" id="cfgPetWindowAware" checked></label>
+          <p class="hint">自动过滤密码管理器、无痕窗口、银行与登录页，绝不读取敏感标题。</p>
+          <div class="field">
+            <label for="cfgPetProactive">主动陪伴提醒频率</label>
+            <select id="cfgPetProactive">
+              <option value="0">关闭</option>
+              <option value="30">每 30 分钟</option>
+              <option value="45">每 45 分钟</option>
+              <option value="60">每 60 分钟</option>
+              <option value="90">每 90 分钟</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>触摸语音包（本地缓存 0 延迟播放）</label>
+            <div class="grid-2" style="align-items:center;">
+              <span id="petVoiceStatus" class="hint" style="margin:0;">未检测</span>
+              <button type="button" id="petVoiceGenBtn" class="opt-btn">预生成 / 补全语音</button>
+            </div>
+          </div>
+          <p class="hint" id="petShortcutSummary">快捷键：Alt+Shift+P 切模式 · Alt+Shift+S 唤起输入 · Alt+Shift+A 看看屏幕</p>
+          <p class="hint">双击角色展开/收起输入框，滚轮缩放大小，右键打开快捷菜单。可在设置「快捷键」中自定义全部按键。</p>
+        </section>
+        <section id="pref-shortcuts" class="pref-page" hidden>
+          <h4 class="shortcut-group-title">全局快捷键（任意窗口生效）</h4>
+          <div class="shortcut-row">
+            <span>切换桌面 / 剧场</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_pet_mode">Alt+Shift+P</button>
+          </div>
+          <div class="shortcut-row">
+            <span>呼出桌面对话输入</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_pet_input">Alt+Shift+S</button>
+          </div>
+          <div class="shortcut-row">
+            <span>看看我的屏幕</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_pet_vision">Alt+Shift+A</button>
+          </div>
+          <div class="shortcut-row">
+            <span>语音输入（开始 / 结束）</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_voice_input">Alt+Shift+V</button>
+          </div>
+          <h4 class="shortcut-group-title">剧场窗口快捷键</h4>
+          <div class="shortcut-row">
+            <span>选择图片</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_attach_image">Ctrl+Shift+P</button>
+          </div>
+          <div class="shortcut-row">
+            <span>切换联网搜索</span>
+            <button type="button" class="shortcut-recorder" data-shortcut-key="shortcut_toggle_search">Ctrl+Shift+S</button>
+          </div>
+          <p id="shortcutHint" class="hint" role="status">点击按键框后按下组合键；Backspace 清空禁用，Esc 取消。</p>
+          <button type="button" id="resetShortcutsBtn" class="opt-btn" style="width:100%;margin-top:8px;">恢复默认快捷键</button>
+        </section>
         <section id="pref-advanced" class="pref-page" hidden>
           <details id="licensePanel" class="fold-row">
-            <summary>关于 Amadeus Community · AGPLv3</summary>
-            <p class="hint">© Amadeus 及 Amadeus Community 贡献者。本版于 2026-12-15 修改了上游的日语回复规则。程序不提供担保，你可以按 GNU AGPL v3.0 使用、修改和再分发。随包提供源码、LICENSE.md 和 NOTICE.md。角色和第三方素材须另行核对权限。</p>
+            <summary>关于 Amadeus Desktop · AGPLv3</summary>
+            <p class="hint">Amadeus Desktop（v0.3.0），基于 Amadeus 及 Amadeus Community 演进，© 原上游作者与各贡献者。本版于 2026-12-31 扩展了桌面陪伴模式、零闪烁屏幕感知、表情联动与语音交互等功能。程序不提供担保，可按 GNU AGPL v3.0 使用、修改和再分发，随包提供源码、LICENSE.md 与 NOTICE.md。角色与第三方素材须另行核对权限。</p>
             <pre id="licenseText" tabindex="0" aria-label="GNU AGPL v3.0 完整许可" style="white-space:pre-wrap;overflow:auto;max-height:34vh;font:12px/1.6 monospace">正在读取本地许可证…</pre>
           </details>
           <details id="archiveTrace" class="fold-row"><summary>本轮记忆</summary><div class="hint"></div></details>
@@ -585,6 +674,8 @@
   <script src="rigPlan.js"></script>
   <script src="speechShape.js"></script>
   <script src="live2d_stage.js"></script>
+  <script src="../main/petReactions.js"></script>
+  <script src="petController.js"></script>
   <script src="../main/asides.js"></script>
   <script src="attachments.js"></script>
   <script src="captions.js"></script>

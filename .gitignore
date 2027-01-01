@@ -16,6 +16,7 @@
 !/renderer/*.js
 !/renderer/*.css
 !/renderer/index.html
+!/renderer/petInput.html
 !/characters/
 /characters/*
 !/characters/template.json
@@ -92,6 +93,8 @@
 !/docs/PIPELINE.md
 !/docs/PERFORMANCE.md
 !/docs/RIG.md
+!/docs/DESKTOP_AND_MIGRATION.md
+!/docs/MODEL_RIGGING_GUIDE.md
 !/scripts/
 /scripts/*
 !/scripts/*.cjs

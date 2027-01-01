@@ -8,6 +8,7 @@ function on(channel, handler) {
 }
 
 contextBridge.exposeInMainWorld('amadeus2', {
+  windowMode: process.argv.includes('--amadeus-mode=pet') ? 'pet' : 'theater',
   getLicense: () => ipcRenderer.invoke('about:license'),
   getPaths: () => ipcRenderer.invoke('app:paths'),
   getCharacter: () => ipcRenderer.invoke('character:get'),
@@ -63,4 +64,31 @@ contextBridge.exposeInMainWorld('amadeus2', {
   onTtsStart: (cb) => on('tts:start', cb),
   onTtsStopped: (cb) => on('tts:stopped', cb),
   onTtsError: (cb) => on('tts:error', cb),
+
+  // 桌宠模式与桌面视觉感知
+  petSetMode: (mode) => ipcRenderer.invoke('pet:set-mode', mode),
+  petReady: () => ipcRenderer.invoke('pet:ready'),
+  petSetIgnoreMouse: (ignore) => ipcRenderer.send('pet:set-ignore-mouse', Boolean(ignore)),
+  petUpdateLayout: (rect) => ipcRenderer.send('pet:update-layout', rect),
+  petMoveWindow: (x, y) => ipcRenderer.send('pet:move-window', { x, y }),
+  petDragStart: () => ipcRenderer.send('pet:drag-start'),
+  petDragMove: () => ipcRenderer.send('pet:drag-move'),
+  petDragEnd: () => ipcRenderer.send('pet:drag-end'),
+  petSaveBounds: () => ipcRenderer.invoke('pet:save-bounds'),
+  petZoom: (delta) => ipcRenderer.invoke('pet:zoom', delta),
+  petSetAlwaysOnTop: (flag) => ipcRenderer.invoke('pet:set-always-on-top', Boolean(flag)),
+  petSetAutoStart: (flag) => ipcRenderer.invoke('pet:set-autostart', Boolean(flag)),
+  petSetShortcuts: (patch) => ipcRenderer.invoke('pet:set-shortcuts', patch),
+  petSetGazeGlobal: (flag) => ipcRenderer.invoke('pet:set-gaze-global', Boolean(flag)),
+  petOpenContextMenu: () => ipcRenderer.invoke('pet:context-menu'),
+  petToggleInput: (open) => ipcRenderer.invoke('pet:toggle-input', open),
+  petCaptureScreen: () => ipcRenderer.invoke('pet:capture-screen'),
+  petActiveWindow: () => ipcRenderer.invoke('pet:active-window'),
+  petVoiceStatus: () => ipcRenderer.invoke('pet:voice-status'),
+  petVoicePregenerate: () => ipcRenderer.invoke('pet:voice-pregenerate'),
+  petTouchVoice: (id) => ipcRenderer.invoke('pet:touch-voice', id),
+  onPetCursor: (cb) => on('pet:cursor', cb),
+  onPetBodyHover: (cb) => on('pet:body-hover', cb),
+  onPetCommand: (cb) => on('pet:command', cb),
+  onPetVoiceProgress: (cb) => on('pet:voice-progress', cb),
 });

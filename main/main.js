@@ -1,10 +1,13 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, dialog, session } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, session, screen } = require('electron');
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('node:url');
 const scenes = require('./scenes');
 const sceneReply = require('./sceneReply');
+const desktopContext = require('./desktopContext');
+const petManagerMod = require('./petManager');
+const petVoicesMod = require('./petVoices');
 
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
@@ -12,7 +15,7 @@ app.commandLine.appendSwitch('disable-features', 'CalculateNativeWinOcclusion');
 let config;
 try { config = require('./config'); }
 catch {
-  dialog.showErrorBox('Amadeus Community','无法安全打开人设、配置或资料目录。请退出并运行 npm run doctor 检查配置。');
+  dialog.showErrorBox('Amadeus Desktop','无法安全打开人设、配置或资料目录。请退出并运行 npm run doctor 检查配置。');
   app.exit(1);
   return;
 }
@@ -43,6 +46,29 @@ const {snapshot} = require('./episodeSource');
 const archive = new EpisodeStore(app.getPath('userData'), llm);
 
 let win = null;
+let currentMode = 'theater';
+let modeSwitching = false;
+let quitting = false;
+let petManager = null;
+let petVoices = null;
+let petInputWin = null;
+let petMoveSaveTimer = null;
+let petMoveSnapTimer = null;
+let petZoomSaveTimer = null;
+let petLayoutSyncTimer = null;
+let petResizing = false;
+let petCurrentScale = 1.0;
+let petTargetScale = 1.0;
+let petZoomAnimTimer = null;
+let petZoomUnlockTimer = null;
+let petZoomUnlocked = false;
+let petZoomAnchor = null;
+let petProgrammaticMove = false;
+let petLastExtraZoom = 1.0;
+let petLogicalSize = { width: petManagerMod.PET_BASE_WIDTH, height: petManagerMod.PET_BASE_HEIGHT };
+let petDragOrigin = null;
+let petAutoVoiceTimer = null;
+let pendingOpenSettings = '';
 let chatAbortCtrl = null;
 const transAbortCtrls = new Map();
 let memGen = 0;
@@ -108,11 +134,17 @@ const STYLE_RULES = [
 
   '- 相手の入力の括弧（……）内は実際の動作・表情・様子、外は相手自身が口にした言葉。誘いはまだ提案なので、到着の描写があるまで先回りして移動しない。',
   '- 表情タグを自然に使って感情を表現すること（読み上げない）。形式: [EMO <種類>]',
-  '  preset候補: neutral, thinking, smile, happy, joy, shy, tsundere, blush, flustered, soft_blush, angry, sad, surprise, puzzled, unhappy, serious, serious_speaking, nod, smug, wink, closed',
+  '  preset候補（場面や微妙なニュアンスに応じて使い分ける）:',
+  '    ・通常/思考: neutral, thinking, frown, serious, serious_speaking, nod, puzzled, doubt, troubled, helpless',
+  '    ・喜悦/親しみ: smile, gentle, chuckle, grin, laugh, happy, joy, cheerful, delighted, wink, smug',
+  '    ・照れ/傲嬌: shy, soft_blush, blush, flustered, tsundere, bashful',
+  '    ・驚き: surprise, shock, speechless, stunned',
+  '    ・怒り/反論: unhappy, annoyed, glare, irritated, angry, furious, argue',
+  '    ・落ち込み/眠気: sad, downcast, sleepy, closed',
 
   ...delivery.rules,
   '  例: そうだね、[EMO thinking] 少し考えてみるよ。',
-  '  【重要】返答の先頭に表情タグを置かない。最初の文では最初の「、」「。」の直後に [EMO] を置き、以降は感情が変化する箇所にのみ付ける（1回の返答につき1〜3個）。',
+  '  【重要】返答の先頭に表情タグを置かない。最初の文では最初の「、」「。」の直後に [EMO] を置き、2文以上あるときは文ごとの微妙な気持ちや語気の揺れに合わせて 2〜4 個ほど自然に切り替える。同じ返答の中で同じタグを連続して繰り返さず、反論なら argue、呆れなら speechless / helpless、照れ困りなら bashful、得意げ・含み笑いなら grin / chuckle / wink、驚きなら shock / delighted、眠気なら sleepy など多彩に使い分ける。',
 ].join('\n');
 
 const ASIDE_ON_RULE = [
@@ -137,7 +169,7 @@ const LANGUAGE_LOCK = [
   '- ユーザーの発言や会話履歴に中国語が含まれていても、返答の本文を中国語にしない。',
   '- 日本語以外の入力も内容を理解して、日本語で答える。過去の返答に見出しや箇条書きがあっても真似せず、今ここで実際に言う言葉だけを台詞にする。この規則は例文・履歴・入力言語より優先する。',
   '- 外国語の引用も、固有名詞やコードを除いて日本語の言い回しに直す。',
-  '- 感情が動く返答には必ず 1〜3 個の [EMO <種類>] タグを含めること（会話が何ターン続いても絶対に省略しない）。',
+  '- 返答には文ごとのニュアンスの変化に合わせて 2〜4 個（短い一言なら 1〜2 個）の多彩な [EMO <種類>] タグを必ず自然に含め、同じタグばかりに偏らないようにすること（会話が何ターン続いても絶対に省略しない）。',
 ].join('\n');
 
 const splitAsides = require('./asides');
@@ -161,7 +193,7 @@ function timeBlock() {
 }
 
 // 前缀缓存友好布局：固定段（persona+examples → profile → STYLE_RULES → 长期记忆 → 梗概 → 历史）在前，动态尾部在后
-function buildMessages(history, { scene, lighting, outfit, recap, explicitMemory, stageAside = true, sceneRule, input, session, external, story }) {
+function buildMessages(history, { scene, lighting, outfit, recap, explicitMemory, stageAside = true, sceneRule, input, session, external, story, desktopCtx }) {
   const card = loadCharacter();
   const examples = Array.isArray(card.examples) && card.examples.length
     ? '\n\n【話し方の例】\n\n' + card.examples.join('\n\n――例の区切り――\n\n')
@@ -190,6 +222,12 @@ function buildMessages(history, { scene, lighting, outfit, recap, explicitMemory
     clothing ? '【現在の服装】' + clothing : ''].filter(Boolean).join('\n');
   if (sceneText) msgs.push({ role: 'system', content: sceneText });
   msgs.push({ role: 'system', content: timeBlock()+storyTime.description(story) });
+  if (typeof desktopCtx === 'string' && desktopCtx.trim()) {
+    const safeDesk = desktopCtx.replace(/[\r\n]+/g, ' ').trim().slice(0, 110);
+    if (safeDesk) {
+      msgs.push({ role: 'system', content: `【現在のデスクトップ状況】相手は今「${safeDesk}」を開いている（自然な流れで必要な時だけ軽く触れてよい。毎回わざとらしく読み上げない）。` });
+    }
+  }
   if (sceneRule) msgs.push({ role:'system', content:sceneRule });
   const asideRule = stageAside ? ASIDE_ON_RULE : ASIDE_OFF_RULE;
   msgs.push({ role:'system', content:sceneRule
@@ -240,34 +278,436 @@ async function maybeExtractMemories(sessionId, turnId, userText, assistantText, 
   } finally { q.running = false; }
 }
 
-function createWindow() {
-  win = new BrowserWindow({
-    width: 1440,
-    height: 860,
-    minWidth: 1020,
-    minHeight: 660,
-    title: 'Amadeus Community',
-    show: !app.commandLine.hasSwitch('community-test'),
-    backgroundColor: '#0b0c0e',
+function ensurePetInputWindow() {
+  if (petInputWin && !petInputWin.isDestroyed()) return petInputWin;
+  petInputWin = new BrowserWindow({
+    width: 288,
+    height: 48,
+    minWidth: 288,
+    maxWidth: 288,
+    minHeight: 48,
+    maxHeight: 48,
+    show: false,
+    transparent: true,
+    frame: false,
+    thickFrame: false,
+    hasShadow: false,
+    alwaysOnTop: true,
+    skipTaskbar: true,
+    resizable: false,
+    maximizable: false,
+    minimizable: false,
+    fullscreenable: false,
+    backgroundColor: '#00000000',
     webPreferences: {
-      preload: path.join(__dirname, 'preload.js'),
+      preload: path.join(__dirname, 'petInputPreload.js'),
       contextIsolation: true,
       nodeIntegration: false,
       webSecurity: true,
-      backgroundThrottling: false,
     },
   });
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  win.webContents.on('will-navigate', event => event.preventDefault());
-  win.webContents.on('will-prevent-unload', event => {
-    const choice = dialog.showMessageBoxSync(win, {
+  petInputWin.removeMenu();
+  petInputWin.on('blur', () => {
+    if (petInputWin && !petInputWin.isDestroyed() && petInputWin.isVisible()) petInputWin.hide();
+  });
+  petInputWin.on('closed', () => { petInputWin = null; });
+  petInputWin.loadFile(path.join(APP_ROOT, 'renderer', 'petInput.html'));
+  return petInputWin;
+}
+
+function hidePetInputWindow() {
+  if (petInputWin && !petInputWin.isDestroyed() && petInputWin.isVisible()) {
+    petInputWin.hide();
+  }
+}
+
+function destroyPetInputWindow() {
+  if (petInputWin && !petInputWin.isDestroyed()) {
+    petInputWin.destroy();
+  }
+  petInputWin = null;
+}
+
+function togglePetInputWindow(forceOpen) {
+  if (!win || win.isDestroyed() || currentMode !== 'pet') return { ok: false, open: false };
+  const inputWin = ensurePetInputWindow();
+  const shouldOpen = typeof forceOpen === 'boolean' ? forceOpen : !inputWin.isVisible();
+  if (!shouldOpen) {
+    hidePetInputWindow();
+    return { ok: true, open: false };
+  }
+  const pb = win.getBounds();
+  const disp = screen.getDisplayMatching(pb) || screen.getPrimaryDisplay();
+  const b = petManagerMod.computeInputPillBounds(
+    { x: pb.x, y: pb.y, width: petLogicalSize.width, height: petLogicalSize.height },
+    disp.workArea,
+    288,
+    48
+  );
+  inputWin.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  inputWin.show();
+  inputWin.focus();
+  inputWin.webContents.send('pet-input:focus');
+  return { ok: true, open: true, bounds: b };
+}
+
+function stopPetZoomTimers() {
+  if (petZoomAnimTimer) { clearInterval(petZoomAnimTimer); petZoomAnimTimer = null; }
+  clearTimeout(petZoomUnlockTimer); petZoomUnlockTimer = null;
+  clearTimeout(petMoveSnapTimer); petMoveSnapTimer = null;
+  clearTimeout(petLayoutSyncTimer); petLayoutSyncTimer = null;
+  clearTimeout(petZoomSaveTimer); petZoomSaveTimer = null;
+  petZoomUnlocked = false;
+  petZoomAnchor = null;
+  petProgrammaticMove = false;
+  petResizing = false;
+}
+
+function setPetBoundsLocked(targetWin, bounds) {
+  if (!targetWin || targetWin.isDestroyed()) return;
+  const w = Math.max(88, Math.round(bounds.width / 4) * 4);
+  const h = Math.max(120, Math.round(bounds.height / 4) * 4);
+  const x = Math.round(bounds.x);
+  const y = Math.round(bounds.y);
+  petLogicalSize = { width: w, height: h };
+  petResizing = true;
+  petProgrammaticMove = true;
+  try {
+    targetWin.setResizable(true);
+    targetWin.setMinimumSize(1, 1);
+    targetWin.setMaximumSize(4000, 4000);
+    targetWin.setBounds({ x, y, width: w, height: h });
+    targetWin.setMinimumSize(w, h);
+    targetWin.setMaximumSize(w, h);
+    targetWin.setResizable(false);
+  } catch (_) {} finally {
+    petResizing = false;
+    petProgrammaticMove = false;
+  }
+}
+
+function syncPetExtraZoom(z) {
+  const next = Math.max(1.0, Math.min(petManagerMod.PET_EXTRA_ZOOM_MAX || 1.42, Number(z) || 1.0));
+  if (Math.abs(next - petLastExtraZoom) < 0.004) return;
+  petLastExtraZoom = next;
+  send('pet:command', { action: 'pet-zoom-extra', zoom: next });
+}
+
+function ensurePetBoundsInWorkArea(targetWin) {
+  if (!targetWin || targetWin.isDestroyed() || currentMode !== 'pet') return;
+  const b = targetWin.getBounds();
+  const disp = screen.getDisplayMatching(b) || screen.getPrimaryDisplay();
+  const wa = disp.workArea;
+  const effW = Math.max(petLogicalSize.width, b.width);
+  const effH = Math.max(petLogicalSize.height, b.height);
+  const { minX, maxX, minY, maxY } = petManagerMod.getPetDragLimits(wa, effW, effH);
+  const nx = Math.round(Math.max(minX, Math.min(maxX, b.x)));
+  const ny = Math.round(Math.max(minY, Math.min(maxY, b.y)));
+  if (nx !== b.x || ny !== b.y) {
+    setPetBoundsLocked(targetWin, { x: nx, y: ny, width: petLogicalSize.width, height: petLogicalSize.height });
+  }
+  petManager?.syncToolbarPosition?.(targetWin);
+}
+
+function schedulePetZoomLock() {
+  clearTimeout(petZoomUnlockTimer);
+  petZoomUnlockTimer = setTimeout(() => {
+    if (!win || win.isDestroyed() || currentMode !== 'pet') {
+      petZoomUnlocked = false;
+      petZoomAnchor = null;
+      petResizing = false;
+      return;
+    }
+    const w = petLogicalSize.width;
+    const h = petLogicalSize.height;
+    try {
+      win.setMinimumSize(w, h);
+      win.setMaximumSize(w, h);
+      win.setResizable(false);
+    } catch (_) {}
+    petZoomUnlocked = false;
+    petZoomAnchor = null;
+    petResizing = false;
+    ensurePetBoundsInWorkArea(win);
+    const finalB = win.getBounds();
+    send('pet:command', { action: 'sync-layout' });
+    config.save({ ui: { pet_x: finalB.x, pet_y: finalB.y, pet_scale: petCurrentScale } }).catch(() => {});
+  }, 240);
+}
+
+function stepPetZoom() {
+  if (!win || win.isDestroyed() || currentMode !== 'pet') {
+    stopPetZoomTimers();
+    return;
+  }
+  const anchor = petZoomAnchor;
+  if (!anchor) {
+    if (petZoomAnimTimer) { clearInterval(petZoomAnimTimer); petZoomAnimTimer = null; }
+    schedulePetZoomLock();
+    return;
+  }
+  const diff = petTargetScale - petCurrentScale;
+  let settled = Math.abs(diff) < 0.008;
+  const nextScaleRaw = settled ? petTargetScale : (petCurrentScale + diff * 0.36);
+  const wa = anchor.workArea;
+  const bounded = petManagerMod.computePetBounds({ workArea: wa, savedX: 0, savedY: 0, scale: nextScaleRaw });
+  // If we hit the screen scale floor or ceiling, immediately settle target so the timer NEVER runs forever!
+  if (Math.abs(bounded.scale - nextScaleRaw) > 0.005) {
+    petTargetScale = bounded.scale;
+    settled = true;
+  }
+  const nw = Math.min(wa.width, Math.max(88, Math.round(bounded.width / 4) * 4));
+  const nh = Math.min(wa.height, Math.max(120, Math.round(bounded.height / 4) * 4));
+  const rawX = Math.round(anchor.centerX - nw * 0.5);
+  const rawY = Math.round(anchor.bottomY - nh);
+  const { minX, maxX, minY, maxY } = petManagerMod.getPetDragLimits(wa, nw, nh);
+  const nx = Math.round(Math.max(minX, Math.min(maxX, rawX)));
+  const ny = Math.round(Math.max(minY, Math.min(maxY, rawY)));
+  petCurrentScale = bounded.scale;
+  if (settled) petTargetScale = bounded.scale;
+  syncPetExtraZoom(bounded.extraZoom);
+  const sizeOrPosChanged = nw !== petLogicalSize.width || nh !== petLogicalSize.height ||
+    nx !== anchor.lastX || ny !== anchor.lastY;
+  if (sizeOrPosChanged) {
+    petLogicalSize = { width: nw, height: nh };
+    anchor.lastX = nx;
+    anchor.lastY = ny;
+    petProgrammaticMove = true;
+    try { win.setBounds({ x: nx, y: ny, width: nw, height: nh }); } catch (_) {}
+    finally { petProgrammaticMove = false; }
+    petManager?.syncToolbarPosition?.(win);
+  }
+  if (settled && petZoomAnimTimer) {
+    clearInterval(petZoomAnimTimer);
+    petZoomAnimTimer = null;
+    schedulePetZoomLock();
+  } else if (settled) {
+    schedulePetZoomLock();
+  }
+}
+
+function zoomPet(dir) {
+  if (!win || win.isDestroyed() || currentMode !== 'pet') return { ok: false };
+  if (!petZoomUnlocked || !petZoomAnchor) {
+    const startBounds = win.getBounds();
+    const disp = screen.getDisplayMatching(startBounds) || screen.getPrimaryDisplay();
+    petZoomAnchor = {
+      centerX: startBounds.x + petLogicalSize.width * 0.5,
+      bottomY: startBounds.y + petLogicalSize.height,
+      workArea: disp.workArea,
+      lastX: startBounds.x,
+      lastY: startBounds.y,
+    };
+    if (!petZoomUnlocked) {
+      petZoomUnlocked = true;
+      petResizing = true;
+      try {
+        win.setResizable(true);
+        win.setMinimumSize(1, 1);
+        win.setMaximumSize(4000, 4000);
+      } catch (_) {}
+    }
+  }
+  clearTimeout(petZoomUnlockTimer);
+  petTargetScale = dir === 'reset'
+    ? 1.0
+    : petManagerMod.clampScale(petTargetScale * (dir === 'in' ? 1.10 : 0.91));
+  stepPetZoom();
+  if (!petZoomAnimTimer && Math.abs(petTargetScale - petCurrentScale) >= 0.008) {
+    petZoomAnimTimer = setInterval(stepPetZoom, 20);
+  }
+  return { ok: true, scale: petTargetScale };
+}
+
+function createWindow(mode = 'theater') {
+  const isPet = mode === 'pet';
+  const ui = config.load().ui;
+  let targetWin;
+  if (isPet) {
+    const workArea = screen.getPrimaryDisplay().workArea;
+    const b = petManagerMod.computePetBounds({
+      workArea,
+      savedX: Number(ui.pet_x),
+      savedY: Number(ui.pet_y),
+      scale: Number(ui.pet_scale || 1.0),
+    });
+    petCurrentScale = b.scale;
+    petTargetScale = b.scale;
+    petLastExtraZoom = b.extraZoom || 1.0;
+    petZoomUnlocked = false;
+    petLogicalSize = { width: b.width, height: b.height };
+    targetWin = new BrowserWindow({
+      x: b.x,
+      y: b.y,
+      width: b.width,
+      height: b.height,
+      minWidth: b.width,
+      maxWidth: b.width,
+      minHeight: b.height,
+      maxHeight: b.height,
+      title: 'Amadeus Desktop',
+      show: false,
+      transparent: true,
+      frame: false,
+      thickFrame: false,
+      hasShadow: false,
+      alwaysOnTop: Boolean(ui.pet_always_on_top),
+      skipTaskbar: true,
+      resizable: false,
+      maximizable: false,
+      minimizable: false,
+      fullscreenable: false,
+      backgroundColor: '#00000000',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        additionalArguments: ['--amadeus-mode=pet'],
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        backgroundThrottling: false,
+      },
+    });
+    targetWin.on('will-resize', (e) => { if (!petResizing) e.preventDefault(); });
+    targetWin.on('system-context-menu', (e) => {
+      e.preventDefault();
+      petManager?.popupContextMenu();
+    });
+    targetWin.on('moved', () => {
+      hidePetInputWindow();
+      petManager?.syncToolbarPosition?.(targetWin);
+      if (!petProgrammaticMove) {
+        // User dragged the window: immediately drop any stale zoom anchor so subsequent zoom stays at the NEW spot!
+        if (petZoomAnimTimer) { clearInterval(petZoomAnimTimer); petZoomAnimTimer = null; }
+        petZoomAnchor = null;
+        if (!petResizing) {
+          clearTimeout(petMoveSnapTimer);
+          petMoveSnapTimer = setTimeout(() => {
+            if (targetWin.isDestroyed() || currentMode !== 'pet' || petResizing) return;
+            ensurePetBoundsInWorkArea(targetWin);
+          }, 140);
+        }
+      }
+      clearTimeout(petMoveSaveTimer);
+      petMoveSaveTimer = setTimeout(() => {
+        if (!targetWin.isDestroyed() && currentMode === 'pet') {
+          const b = targetWin.getBounds();
+          config.save({ ui: { pet_x: b.x, pet_y: b.y, pet_scale: Math.round(petCurrentScale * 100) / 100 } }).catch(() => {});
+        }
+      }, 450);
+    });
+    try { targetWin.setIgnoreMouseEvents(true, { forward: true }); } catch (_) {}
+  } else {
+    targetWin = new BrowserWindow({
+      width: 1440,
+      height: 860,
+      minWidth: 1020,
+      minHeight: 660,
+      title: 'Amadeus Desktop',
+      show: !app.commandLine.hasSwitch('community-test'),
+      backgroundColor: '#0b0c0e',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        additionalArguments: ['--amadeus-mode=theater'],
+        contextIsolation: true,
+        nodeIntegration: false,
+        webSecurity: true,
+        backgroundThrottling: false,
+      },
+    });
+  }
+  win = targetWin;
+  currentMode = isPet ? 'pet' : 'theater';
+  targetWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  targetWin.webContents.on('will-navigate', event => event.preventDefault());
+  targetWin.webContents.on('will-prevent-unload', event => {
+    if (modeSwitching || quitting) return;
+    const choice = dialog.showMessageBoxSync(targetWin, {
       type:'warning', message:'还有会话内容未保存，关闭后会丢失。', detail:'可以先返回导出全部会话。',
       buttons:['返回', '放弃未保存内容并关闭'], defaultId:0, cancelId:0
     });
     if (choice === 1) event.preventDefault();
   });
-  win.removeMenu();
-  win.loadFile(path.join(APP_ROOT, 'renderer', 'index.html'));
+  targetWin.webContents.on('did-finish-load', () => {
+    if (targetWin === win && !isPet && pendingOpenSettings) {
+      const page = pendingOpenSettings;
+      pendingOpenSettings = '';
+      setTimeout(() => send('pet:command', { action: 'open-settings', page }), 180);
+    }
+  });
+  targetWin.on('closed', () => {
+    if (win === targetWin) {
+      win = null;
+      petManager?.stopGazePolling();
+    }
+  });
+  targetWin.removeMenu();
+  targetWin.loadFile(path.join(APP_ROOT, 'renderer', 'index.html'));
+  if (isPet && !testing) {
+    petManager?.scheduleReadyFallback(targetWin);
+    clearTimeout(petAutoVoiceTimer);
+    petAutoVoiceTimer = setTimeout(() => {
+      if (currentMode !== 'pet' || !petVoices) return;
+      const st = petVoices.getStatus();
+      if (st.configured && st.ready < st.total && !st.generating) {
+        petVoices.pregenerateAll().catch(() => {});
+      }
+    }, 2500);
+  }
+  return targetWin;
+}
+
+function switchMode(nextMode, opts = {}) {
+  const target = nextMode === 'pet' ? 'pet' : 'theater';
+  if (win && !win.isDestroyed() && currentMode === target) {
+    if (!win.isVisible()) win.show();
+    if (win.isMinimized()) win.restore();
+    win.focus();
+    if (opts.openSettings) send('pet:command', { action: 'open-settings', page: opts.openSettings });
+    return { ok: true, mode: currentMode };
+  }
+  modeSwitching = true;
+  if (opts.openSettings) pendingOpenSettings = opts.openSettings;
+  const oldWin = win;
+  try {
+    tts.clear();
+    stopPetZoomTimers();
+    petManager?.stopGazePolling();
+    if (target !== 'pet') destroyPetInputWindow();
+    createWindow(target);
+    if (oldWin && !oldWin.isDestroyed()) {
+      oldWin.destroy();
+    }
+  } finally {
+    modeSwitching = false;
+  }
+  petManager?.refreshTray();
+  return { ok: true, mode: currentMode };
+}
+
+function applyAutoStartPet(enabled) {
+  const on = Boolean(enabled);
+  if (testing) return { ok: true, enabled: on };
+  const args = app.isPackaged ? ['--start-pet'] : [APP_ROOT, '--start-pet'];
+  try {
+    app.setLoginItemSettings({
+      openAtLogin: on,
+      path: process.execPath,
+      args,
+    });
+    return { ok: true, enabled: on };
+  } catch (err) {
+    return { ok: false, enabled: false, error: err?.message || '设置开机自启动失败' };
+  }
+}
+
+function quitApp() {
+  quitting = true;
+  stopPetZoomTimers();
+  petManager?.dispose();
+  for (const w of BrowserWindow.getAllWindows()) {
+    if (!w.isDestroyed()) w.destroy();
+  }
+  app.quit();
 }
 
 app.whenReady().then(async () => {
@@ -277,7 +717,41 @@ app.whenReady().then(async () => {
   });
   await config.initialize();
   tts.bind(send);
-  createWindow();
+  petVoices = petVoicesMod.createPetVoiceCache({
+    getUserDataDir: () => app.getPath('userData'),
+    config,
+    tts,
+    send,
+  });
+  petManager = petManagerMod.createPetManager({
+    getWin: () => win,
+    getMode: () => currentMode,
+    switchMode,
+    resetPetBounds: async () => {
+      const wa = screen.getPrimaryDisplay().workArea;
+      const b = petManagerMod.computePetBounds({ workArea: wa, savedX: -1, savedY: -1, scale: 1.0 });
+      if (win && !win.isDestroyed() && currentMode === 'pet') setPetBoundsLocked(win, b);
+      await config.save({ ui: { pet_x: b.x, pet_y: b.y, pet_scale: b.scale } });
+    },
+    pregenerateVoices: () => petVoices?.pregenerateAll().catch(() => {}),
+    zoomPet,
+    setAutoStartPet: async (flag) => {
+      const res = applyAutoStartPet(flag);
+      if (res.ok) await config.save({ ui: { pet_autostart: Boolean(flag) } });
+      return res;
+    },
+    toggleInputPill: (open) => togglePetInputWindow(open),
+    config,
+    send,
+    quitApp,
+    testing,
+  });
+  const startInPet = !testing && (
+    process.argv.includes('--start-pet') ||
+    app.commandLine.hasSwitch('start-pet')
+  );
+  createWindow(startInPet ? 'pet' : 'theater');
+  petManager.initSystemIntegration();
 
   const handle = (channel, fn) => ipcMain.handle(channel, (event, ...args) => {
     if (win.isDestroyed() || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame ||
@@ -368,7 +842,197 @@ app.whenReady().then(async () => {
   });
 
   handle('settings:get', () => config.getSafePublic());
-  handle('settings:save', (_ev, patch) => config.save(patch));
+  handle('settings:save', (_ev, patch) => {
+    const res = config.save(patch);
+    Promise.resolve(res).then(() => {
+      if (patch?.ui && win && !win.isDestroyed()) {
+        if (currentMode === 'pet' && Object.hasOwn(patch.ui, 'pet_always_on_top')) {
+          win.setAlwaysOnTop(Boolean(patch.ui.pet_always_on_top));
+        }
+        if (Object.hasOwn(patch.ui, 'pet_gaze_global')) petManager?.syncGazePolling();
+        if (Object.hasOwn(patch.ui, 'outfit')) petManager?.refreshTray();
+      }
+    }).catch(() => {});
+    return res;
+  });
+
+  // 桌宠模式与桌面感知 IPC
+  const isTrustedSender = (event) => (
+    win && !win.isDestroyed() &&
+    event.sender === win.webContents &&
+    event.senderFrame === win.webContents.mainFrame &&
+    event.senderFrame.url === pathToFileURL(path.join(APP_ROOT, 'renderer', 'index.html')).href
+  );
+
+  handle('pet:set-mode', (_ev, mode) => switchMode(mode));
+  handle('pet:ready', () => {
+    petManager?.markReady();
+    if (currentMode === 'pet') {
+      if (petLastExtraZoom > 1.004) send('pet:command', { action: 'pet-zoom-extra', zoom: petLastExtraZoom });
+      petManager?.syncToolbarPosition?.(win);
+    }
+    return { ok: true, mode: currentMode };
+  });
+  handle('pet:context-menu', () => { petManager?.popupContextMenu(); return { ok: true }; });
+  handle('pet:toggle-input', (_ev, open) => togglePetInputWindow(open));
+  handle('pet:save-bounds', async () => {
+    if (!win || win.isDestroyed() || currentMode !== 'pet') return { ok: false };
+    const b = win.getBounds();
+    const scale = Math.round(petCurrentScale * 100) / 100;
+    await config.save({ ui: { pet_x: b.x, pet_y: b.y, pet_scale: scale } });
+    return { ok: true, x: b.x, y: b.y, scale };
+  });
+  handle('pet:zoom', (_ev, delta) => {
+    const d = Number(delta);
+    const dir = d === 0 ? 'reset' : (d < 0 ? 'in' : 'out');
+    return zoomPet(dir);
+  });
+  handle('pet:voice-status', () => petVoices ? petVoices.getStatus() : { total: 0, ready: 0, generating: false, configured: false });
+  handle('pet:voice-pregenerate', () => petVoices ? petVoices.pregenerateAll() : { total: 0, ready: 0, generating: false, configured: false });
+  handle('pet:touch-voice', (_ev, id) => petVoices ? petVoices.getClip(id) : { cached: false });
+  handle('pet:set-always-on-top', async (_ev, flag) => {
+    const val = Boolean(flag);
+    await config.save({ ui: { pet_always_on_top: val } });
+    if (win && !win.isDestroyed() && currentMode === 'pet') win.setAlwaysOnTop(val);
+    petManager?.refreshTray();
+    return { ok: true, alwaysOnTop: val };
+  });
+  handle('pet:set-autostart', async (_ev, flag) => {
+    const val = Boolean(flag);
+    const res = applyAutoStartPet(val);
+    if (!res.ok) return res;
+    await config.save({ ui: { pet_autostart: val } });
+    petManager?.refreshTray();
+    return res;
+  });
+  handle('pet:set-shortcuts', async (_ev, patch) => {
+    if (!patch || typeof patch !== 'object' || Array.isArray(patch)) {
+      return { ok: false, error: '无效的快捷键参数' };
+    }
+    const updates = {};
+    for (const key of petManagerMod.SHORTCUT_KEYS) {
+      if (!Object.hasOwn(patch, key)) continue;
+      const isGlobal = petManagerMod.GLOBAL_SHORTCUT_KEYS.includes(key);
+      const norm = petManagerMod.normalizeShortcut(String(patch[key] ?? ''), { isGlobal });
+      if (norm === null) {
+        return { ok: false, error: '请使用带 Ctrl / Alt / Win 的组合键，或单独使用 F1–F12 功能键' };
+      }
+      updates[key] = norm;
+    }
+    if (!Object.keys(updates).length) {
+      return { ok: true, failed: [], ui: config.getSafePublic().ui };
+    }
+    const curUi = config.load().ui || {};
+    const merged = {};
+    for (const key of petManagerMod.SHORTCUT_KEYS) {
+      const val = Object.hasOwn(updates, key)
+        ? updates[key]
+        : (typeof curUi[key] === 'string' ? curUi[key] : petManagerMod.DEFAULT_SHORTCUTS[key]);
+      merged[key] = val;
+    }
+    const seen = new Map();
+    for (const key of petManagerMod.SHORTCUT_KEYS) {
+      const sc = merged[key];
+      if (!sc) continue;
+      if (seen.has(sc)) {
+        return { ok: false, error: `快捷键 ${sc} 与其他功能冲突，请更换或先清空原快捷键` };
+      }
+      seen.set(sc, key);
+    }
+    await config.save({ ui: updates });
+    const reg = petManager?.applyGlobalShortcuts?.() || { ok: true, failed: [] };
+    petManager?.refreshTray?.();
+    return { ok: true, failed: reg.failed || [], ui: config.getSafePublic().ui };
+  });
+  handle('pet:set-gaze-global', async (_ev, flag) => {
+    const val = Boolean(flag);
+    await config.save({ ui: { pet_gaze_global: val } });
+    petManager?.syncGazePolling();
+    petManager?.refreshTray();
+    return { ok: true, gazeGlobal: val };
+  });
+  handle('pet:active-window', () => desktopContext.getActiveWindowInfo());
+  handle('pet:capture-screen', () => desktopContext.captureScreenJpeg({
+    petWindow: currentMode === 'pet' && win && !win.isDestroyed() ? win : null,
+    extraWindows: petInputWin && !petInputWin.isDestroyed() ? [petInputWin] : [],
+  }));
+
+  ipcMain.on('pet:set-ignore-mouse', (event, ignore) => {
+    if (!isTrustedSender(event) || currentMode !== 'pet') return;
+    if (petManager?.applyRendererIgnore) {
+      petManager.applyRendererIgnore(ignore);
+      return;
+    }
+    try {
+      const ig = Boolean(ignore);
+      win.setIgnoreMouseEvents(ig, ig ? { forward: true } : undefined);
+    } catch (_) {}
+  });
+
+  ipcMain.on('pet:update-layout', (event, rect) => {
+    if (!isTrustedSender(event) || currentMode !== 'pet') return;
+    petManager?.setBodyRect?.(rect);
+  });
+
+  ipcMain.on('pet:drag-start', (event) => {
+    if (!isTrustedSender(event) || currentMode !== 'pet') return;
+    try {
+      const cur = win.getBounds();
+      petDragOrigin = { cursor: screen.getCursorScreenPoint(), winX: cur.x, winY: cur.y, lastX: cur.x, lastY: cur.y };
+    } catch (_) {}
+  });
+
+  ipcMain.on('pet:drag-move', (event) => {
+    if (!isTrustedSender(event) || currentMode !== 'pet' || !petDragOrigin) return;
+    try {
+      const now = screen.getCursorScreenPoint();
+      const nx = Math.round(petDragOrigin.winX + (now.x - petDragOrigin.cursor.x));
+      const ny = Math.round(petDragOrigin.winY + (now.y - petDragOrigin.cursor.y));
+      if (nx === petDragOrigin.lastX && ny === petDragOrigin.lastY) return;
+      petDragOrigin.lastX = nx;
+      petDragOrigin.lastY = ny;
+      win.setPosition(nx, ny, false);
+    } catch (_) {}
+  });
+
+  ipcMain.on('pet:drag-end', (event) => {
+    if (!isTrustedSender(event)) return;
+    petDragOrigin = null;
+  });
+
+  const isTrustedInputSender = (event) => (
+    petInputWin && !petInputWin.isDestroyed() && event.sender === petInputWin.webContents
+  );
+  ipcMain.on('pet-input:close', (event) => {
+    if (!isTrustedInputSender(event)) return;
+    hidePetInputWindow();
+  });
+  ipcMain.on('pet-input:submit', (event, text) => {
+    if (!isTrustedInputSender(event)) return;
+    hidePetInputWindow();
+    const clean = String(text || '').trim();
+    if (clean) send('pet:command', { action: 'send-text', text: clean });
+  });
+  ipcMain.on('pet-input:vision', (event, prompt) => {
+    if (!isTrustedInputSender(event)) return;
+    hidePetInputWindow();
+    send('pet:command', { action: 'vision', prompt: String(prompt || '').trim() });
+  });
+  ipcMain.on('pet-input:voice', (event) => {
+    if (!isTrustedInputSender(event)) return;
+    hidePetInputWindow();
+    send('pet:command', { action: 'toggle-mic' });
+  });
+
+  ipcMain.on('pet:move-window', (event, coords) => {
+    if (!isTrustedSender(event) || currentMode !== 'pet') return;
+    const x = Math.round(Number(coords?.x));
+    const y = Math.round(Number(coords?.y));
+    if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+    try {
+      win.setPosition(x, y, false);
+    } catch (_) {}
+  });
 
   // 记忆管理 IPC
   handle('memory:list', () => memories.load());
@@ -547,7 +1211,7 @@ app.whenReady().then(async () => {
     return { ok: true };
   });
 
-  handle('chat:send', async (_ev, { history, sessionId, turnId, input, image, forceSearch, replyId, retry, scene, sceneRequest, lighting, outfit, recap, recapSource, revision=0, voice = true, stageAside = true, story }) => {
+  handle('chat:send', async (_ev, { history, sessionId, turnId, input, image, forceSearch, replyId, retry, scene, sceneRequest, lighting, outfit, recap, recapSource, revision=0, voice = true, stageAside = true, story, desktopContext: desktopCtx }) => {
     cancelRetry();
     const generation = clearGeneration;
     if (chatAbortCtrl) chatAbortCtrl.abort();
@@ -575,7 +1239,7 @@ app.whenReady().then(async () => {
         sceneReply.instruction(scene, sceneRequest === 'continuation' && history.at(-2)?.role === 'assistant',
           lastUser?.content === userText ? 0 : userText.split('\n').length);
       const {msgs,guard} = buildMessages(history, { scene, lighting, outfit, recap, explicitMemory, stageAside, sceneRule,
-        input:userText, session:sessionId, story, external:!!(image||forceSearch||command) });
+        input:userText, session:sessionId, story, external:!!(image||forceSearch||command), desktopCtx });
       const { info, notice, directImage } = command?.action === 'pin' ? { info: {} } : await contextTools.prepare({
         text: userText, image, forceSearch, signal: ac.signal,
         progress: message => emit('chat:progress', { message }),
@@ -735,6 +1399,12 @@ app.whenReady().then(async () => {
 });
 
 app.on('window-all-closed', () => {
+  if (modeSwitching) return;
+  clearTimeout(petAutoVoiceTimer);
+  clearTimeout(petMoveSaveTimer);
+  destroyPetInputWindow();
+  petVoices?.cancel();
+  petManager?.dispose();
   for (const job of recapJobs) job.controller.abort();
   for (const job of tidyJobs) job.abort();
   for (const id of queues.keys()) forgetQueue(id);

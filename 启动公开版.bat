@@ -11,7 +11,7 @@ set "APP=node_modules\electron\dist\electron.exe"
 for %%F in (package.json package-lock.json main\main.js renderer\index.html scripts\doctor.cjs) do if not exist "%%F" goto incomplete
 if exist "%APP%" if exist node_modules\electron\dist\version if exist node_modules\electron\path.txt goto launch
 
-echo Amadeus Community  首次启动
+echo Amadeus Desktop  首次启动
 where.exe node.exe >nul 2>&1 || goto neednode
 where.exe npm.cmd >nul 2>&1 || goto neednode
 node.exe -e "const [m,n]=process.versions.node.split('.').map(Number);process.exit(process.arch==='x64' && (m>22 || m===22 && n>=12) ? 0 : 1)"

@@ -325,6 +325,7 @@ function ensurePetInputWindow() {
     },
   });
   petInputWin.removeMenu();
+  try { petInputWin.setAlwaysOnTop(true, 'screen-saver', 1); } catch (_) {}
   petInputWin.on('blur', () => {
     if (petInputWin && !petInputWin.isDestroyed() && petInputWin.isVisible()) petInputWin.hide();
   });
@@ -363,6 +364,7 @@ function togglePetInputWindow(forceOpen) {
     48
   );
   inputWin.setBounds({ x: b.x, y: b.y, width: b.width, height: b.height });
+  try { inputWin.setAlwaysOnTop(true, 'screen-saver', 1); } catch (_) {}
   inputWin.show();
   inputWin.focus();
   inputWin.webContents.send('pet-input:focus');
@@ -619,6 +621,20 @@ function createWindow(mode = 'theater', opts = {}) {
       }, 450);
     });
     try { targetWin.setIgnoreMouseEvents(true, { forward: true }); } catch (_) {}
+    if (ui.pet_always_on_top) {
+      try { targetWin.setAlwaysOnTop(true, 'screen-saver', 0); } catch (_) {}
+    }
+    const reinforcePetTop = () => {
+      setTimeout(() => {
+        if (targetWin.isDestroyed() || currentMode !== 'pet' || !targetWin.isVisible()) return;
+        if (petInputWin && !petInputWin.isDestroyed() && petInputWin.isVisible()) return;
+        if (!config.load().ui.pet_always_on_top) return;
+        if (petManager?.applyAlwaysOnTop) petManager.applyAlwaysOnTop(targetWin, true);
+        else try { targetWin.setAlwaysOnTop(true, 'screen-saver', 0); } catch (_) {}
+      }, 60);
+    };
+    targetWin.on('blur', reinforcePetTop);
+    targetWin.on('show', reinforcePetTop);
   } else {
     targetWin = new BrowserWindow({
       width: 1440,
@@ -769,6 +785,7 @@ app.whenReady().then(async () => {
     },
     toggleInputPill: (open) => togglePetInputWindow(open),
     hideInputPill: () => hidePetInputWindow(),
+    isInputPillOpen: () => Boolean(petInputWin && !petInputWin.isDestroyed() && petInputWin.isVisible()),
     config,
     send,
     quitApp,
@@ -876,7 +893,8 @@ app.whenReady().then(async () => {
     Promise.resolve(res).then(() => {
       if (patch?.ui && win && !win.isDestroyed()) {
         if (currentMode === 'pet' && Object.hasOwn(patch.ui, 'pet_always_on_top')) {
-          win.setAlwaysOnTop(Boolean(patch.ui.pet_always_on_top));
+          if (petManager?.applyAlwaysOnTop) petManager.applyAlwaysOnTop(win, Boolean(patch.ui.pet_always_on_top));
+          else win.setAlwaysOnTop(Boolean(patch.ui.pet_always_on_top), 'screen-saver', 0);
         }
         if (Object.hasOwn(patch.ui, 'pet_gaze_global')) petManager?.syncGazePolling();
         if (Object.hasOwn(patch.ui, 'outfit') || Object.hasOwn(patch.ui, 'pet_power_save') || Object.hasOwn(patch.ui, 'pet_autostart_silent')) petManager?.refreshTray();
@@ -922,7 +940,10 @@ app.whenReady().then(async () => {
   handle('pet:set-always-on-top', async (_ev, flag) => {
     const val = Boolean(flag);
     await config.save({ ui: { pet_always_on_top: val } });
-    if (win && !win.isDestroyed() && currentMode === 'pet') win.setAlwaysOnTop(val);
+    if (win && !win.isDestroyed() && currentMode === 'pet') {
+      if (petManager?.applyAlwaysOnTop) petManager.applyAlwaysOnTop(win, val);
+      else win.setAlwaysOnTop(val, 'screen-saver', 0);
+    }
     petManager?.refreshTray();
     return { ok: true, alwaysOnTop: val };
   });

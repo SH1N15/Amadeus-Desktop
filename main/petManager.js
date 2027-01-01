@@ -318,6 +318,7 @@ function createPetManager({
   pregenerateVoices,
   toggleInputPill,
   hideInputPill,
+  isInputPillOpen,
   config,
   send,
   quitApp,
@@ -335,6 +336,19 @@ function createPetManager({
   let inToolbar = false;
   let lastTbRight = -1;
   let lastTbBottom = -1;
+  let lastTopGuardAt = 0;
+
+  function applyAlwaysOnTop(w, flag) {
+    const target = w || getWin();
+    if (!target || target.isDestroyed()) return;
+    const on = Boolean(flag);
+    try {
+      if (on) target.setAlwaysOnTop(true, 'screen-saver', 0);
+      else target.setAlwaysOnTop(false);
+    } catch (_) {
+      try { target.setAlwaysOnTop(on); } catch (_) {}
+    }
+  }
 
   function syncToolbarPosition(w) {
     if (!w || w.isDestroyed() || getMode() !== 'pet') return null;
@@ -358,6 +372,10 @@ function createPetManager({
     try {
       w.setIgnoreMouseEvents(next, next ? { forward: true } : undefined);
     } catch (_) {}
+    if (config.load().ui.pet_always_on_top && !isInputPillOpen?.()) {
+      applyAlwaysOnTop(w, true);
+      lastTopGuardAt = Date.now();
+    }
   }
 
   function setBodyRect(rect) {
@@ -449,7 +467,7 @@ function createPetManager({
           click: async (item) => {
             await config.save({ ui: { pet_always_on_top: Boolean(item.checked) } });
             const w = getWin();
-            if (w && !w.isDestroyed()) w.setAlwaysOnTop(Boolean(item.checked));
+            if (w && !w.isDestroyed()) applyAlwaysOnTop(w, Boolean(item.checked));
             refreshTray();
           },
         },
@@ -564,6 +582,7 @@ function createPetManager({
         else w.show();
       }
       if (focus) w.focus();
+      if (config.load().ui.pet_always_on_top) applyAlwaysOnTop(w, true);
       syncGazePolling();
       syncToolbarPosition(w);
     } else {
@@ -673,6 +692,14 @@ function createPetManager({
           send('pet:body-hover', { over: false });
         }
 
+        if (config.load().ui.pet_always_on_top && !w.isFocused() && !isInputPillOpen?.()) {
+          const now = Date.now();
+          if (now - lastTopGuardAt >= 1200) {
+            lastTopGuardAt = now;
+            applyAlwaysOnTop(w, true);
+          }
+        }
+
         if (config.load().ui.pet_gaze_global) {
           if (Math.abs(pt.x - lastCursor.x) >= 2 || Math.abs(pt.y - lastCursor.y) >= 2) {
             lastCursor = pt;
@@ -697,6 +724,7 @@ function createPetManager({
       if (win && !win.isDestroyed() && getMode() === 'pet' && !win.isVisible() && !silentPending) {
         if (typeof win.showInactive === 'function') win.showInactive();
         else win.show();
+        if (config.load().ui.pet_always_on_top) applyAlwaysOnTop(win, true);
         syncGazePolling();
         syncToolbarPosition(win);
         refreshTray();
@@ -715,6 +743,9 @@ function createPetManager({
     if (w && !w.isDestroyed() && getMode() === 'pet' && !w.isVisible()) {
       if (typeof w.showInactive === 'function') w.showInactive();
       else w.show();
+    }
+    if (w && !w.isDestroyed() && getMode() === 'pet' && config.load().ui.pet_always_on_top) {
+      applyAlwaysOnTop(w, true);
     }
     syncGazePolling();
     if (w && !w.isDestroyed()) syncToolbarPosition(w);
@@ -817,6 +848,7 @@ function createPetManager({
     syncGazePolling,
     stopGazePolling,
     syncToolbarPosition,
+    applyAlwaysOnTop,
     setBodyRect,
     applyRendererIgnore,
     scheduleReadyFallback,

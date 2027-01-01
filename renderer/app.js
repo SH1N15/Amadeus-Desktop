@@ -1374,7 +1374,7 @@
     const sceneRequest = await followStage.beforeSend(allowFollow ? input : '', replyId, canRefer);
     if (appState.activeReplyId !== replyId || appState.currentSessionId !== sess.id) return;
     let desktopCtx = typeof opts.desktopContext === 'string' ? opts.desktopContext : '';
-    if (!desktopCtx && isPetMode && appState.settings?.ui?.pet_window_awareness !== false && !retry) {
+    if (opts.desktopContext === undefined && isPetMode && appState.settings?.ui?.pet_window_awareness !== false && !retry) {
       try { desktopCtx = (await window.amadeus2.petActiveWindow())?.label || ''; } catch (_) {}
     }
     if (isPetMode && petCtl && !retry && !opts.proactive) {
@@ -2988,6 +2988,7 @@
       renderCurrentSessionMessages(true);
 
       if (isPetMode && window.PetController) {
+        let lastProactiveWinLabel = '';
         petCtl = window.PetController.create({
           stage: window.StageL2D,
           api: window.amadeus2,
@@ -3000,10 +3001,12 @@
             if (appState.settings?.ui?.pet_window_awareness !== false) {
               try { winLabel = (await window.amadeus2.petActiveWindow())?.label || ''; } catch (_) {}
             }
-            const prompt = winLabel
-              ? `（我一直在桌面旁陪着对方，注意到对方正打开着「${winLabel}」）主动说一两句简短自然的关心或轻微吐槽吧，提醒喝水或休息一下也可以。`
-              : '（在桌面上陪着对方一阵子了，有一段时间没说话）主动用简短自然的一两句话跟对方打个招呼，或提醒休息喝水吧。';
-            sendChat(prompt, null, false, { proactive: true, desktopContext: winLabel });
+            const isFreshWindow = Boolean(winLabel && winLabel !== lastProactiveWinLabel);
+            if (winLabel) lastProactiveWinLabel = winLabel;
+            const prompt = isFreshWindow
+              ? `（我一直在桌面旁陪着对方，仅知道当前窗口标题是「${winLabel}」，并未截屏看到具体画面，严禁复述或假设还是之前旧截屏的画面内容）主动说一两句简短自然的关心或轻微吐槽吧，提醒喝水或休息一下也可以。`
+              : '（在桌面上陪着对方又过了一阵子了；不要重复提之前截屏里的旧画面，也不要反复念同一个窗口标题）主动换个轻松自然的话题简短打个招呼，或者提醒对方喝口水、活动一下肩颈、让眼睛休息一下吧。';
+            sendChat(prompt, null, false, { proactive: true, desktopContext: isFreshWindow ? winLabel : '' });
           },
         });
         window.petCtl = petCtl;

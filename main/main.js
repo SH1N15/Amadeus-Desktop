@@ -243,7 +243,7 @@ function buildMessages(history, { scene, lighting, outfit, recap, explicitMemory
   if (typeof desktopCtx === 'string' && desktopCtx.trim()) {
     const safeDesk = desktopCtx.replace(/[\r\n]+/g, ' ').trim().slice(0, 110);
     if (safeDesk) {
-      msgs.push({ role: 'system', content: `【現在のデスクトップ状況】相手は今「${safeDesk}」を開いている（自然な流れで必要な時だけ軽く触れてよい。毎回わざとらしく読み上げない）。` });
+      msgs.push({ role: 'system', content: `【現在のデスクトップ状況】相手は今「${safeDesk}」を開いている（ウィンドウのタイトルだけが見えており、現在の画面映像は見えていない。自然な流れで必要な時だけ軽く触れてよく、過去のスクリーンショットの画面がまだ続いていると決めつけない）。` });
     }
   }
   if (sceneRule) msgs.push({ role:'system', content:sceneRule });

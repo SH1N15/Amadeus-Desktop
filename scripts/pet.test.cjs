@@ -21,6 +21,7 @@ const {
   computeGlobalGaze,
   getToolbarHitRect,
   isPointInRect,
+  isCursorInShellZone,
   buildTrayIconPng,
 } = require('../main/petManager');
 const { ALL_REACTIONS, byId, classifyTouchZone, pickReaction } = require('../main/petReactions');
@@ -250,4 +251,13 @@ test('TTS speech sanitizer replaces hard-to-read Steins;Gate kanji names with ex
   assert.ok(spoken.includes('おかべりんたろう'));
   assert.ok(spoken.includes('ほうおういんきょうま'));
   assert.ok(!spoken.includes('紅莉栖'));
+});
+
+test('isCursorInShellZone yields topmost on taskbar edge and popped-up tray area, resumes in main workspace', () => {
+  const bounds = { x: 0, y: 0, width: 1707, height: 1067 };
+  const autoHideWorkArea = { x: 0, y: 0, width: 1707, height: 1067 };
+  assert.equal(isCursorInShellZone({ x: 900, y: 500 }, bounds, autoHideWorkArea, false), false);
+  assert.equal(isCursorInShellZone({ x: 1520, y: 1040 }, bounds, autoHideWorkArea, false), true);
+  assert.equal(isCursorInShellZone({ x: 1520, y: 800 }, bounds, autoHideWorkArea, true), true);
+  assert.equal(isCursorInShellZone({ x: 900, y: 400 }, bounds, autoHideWorkArea, true), false);
 });

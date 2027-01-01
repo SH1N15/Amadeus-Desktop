@@ -220,6 +220,19 @@ function computeGlobalGaze(cursorPt, winBounds) {
   };
 }
 
+function isCursorInShellZone(pt, displayBounds, workArea, shellYieldActive = false) {
+  if (!pt || !displayBounds) return false;
+  const bottom = displayBounds.y + displayBounds.height;
+  const taskbarTop = workArea
+    ? Math.min(workArea.y + workArea.height, bottom - 52)
+    : (bottom - 52);
+  // Cursor on bottom taskbar / auto-hide trigger strip: always yield topmost to taskbar & tray
+  if (pt.y >= taskbarTop - 4) return true;
+  // Once yielded via taskbar, keep yielding while interacting with popped-up tray / Start / quick settings
+  if (shellYieldActive && pt.y >= bottom - 420) return true;
+  return false;
+}
+
 // Pure Node PNG generator for the 32x32 Amadeus tray icon (crimson circle + warm white "A").
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
@@ -337,6 +350,16 @@ function createPetManager({
   let lastTbRight = -1;
   let lastTbBottom = -1;
   let lastTopGuardAt = 0;
+  let shellYieldActive = false;
+
+  function isShellYielding() {
+    try {
+      const pt = screen.getCursorScreenPoint();
+      const disp = screen.getDisplayNearestPoint(pt) || screen.getPrimaryDisplay();
+      shellYieldActive = isCursorInShellZone(pt, disp?.bounds, disp?.workArea, shellYieldActive);
+    } catch (_) {}
+    return shellYieldActive;
+  }
 
   function applyAlwaysOnTop(w, flag) {
     const target = w || getWin();
@@ -372,7 +395,7 @@ function createPetManager({
     try {
       w.setIgnoreMouseEvents(next, next ? { forward: true } : undefined);
     } catch (_) {}
-    if (config.load().ui.pet_always_on_top && !isInputPillOpen?.()) {
+    if (config.load().ui.pet_always_on_top && !isInputPillOpen?.() && !isShellYielding()) {
       applyAlwaysOnTop(w, true);
       lastTopGuardAt = Date.now();
     }
@@ -654,6 +677,7 @@ function createPetManager({
     inToolbar = false;
     lastTbRight = -1;
     lastTbBottom = -1;
+    shellYieldActive = false;
   }
 
   function syncGazePolling() {
@@ -667,6 +691,8 @@ function createPetManager({
       if (getMode() !== 'pet') { stopGazePolling(); return; }
       try {
         const pt = screen.getCursorScreenPoint();
+        const disp = screen.getDisplayNearestPoint(pt) || screen.getPrimaryDisplay();
+        shellYieldActive = isCursorInShellZone(pt, disp?.bounds, disp?.workArea, shellYieldActive);
         const synced = syncToolbarPosition(w);
         if (!synced) return;
         const { b, tb } = synced;
@@ -692,7 +718,7 @@ function createPetManager({
           send('pet:body-hover', { over: false });
         }
 
-        if (config.load().ui.pet_always_on_top && !w.isFocused() && !isInputPillOpen?.()) {
+        if (config.load().ui.pet_always_on_top && !w.isFocused() && !isInputPillOpen?.() && !shellYieldActive) {
           const now = Date.now();
           if (now - lastTopGuardAt >= 1200) {
             lastTopGuardAt = now;
@@ -849,6 +875,7 @@ function createPetManager({
     stopGazePolling,
     syncToolbarPosition,
     applyAlwaysOnTop,
+    isShellYielding,
     setBodyRect,
     applyRendererIgnore,
     scheduleReadyFallback,
@@ -877,6 +904,7 @@ module.exports = {
   computeGlobalGaze,
   getToolbarHitRect,
   isPointInRect,
+  isCursorInShellZone,
   buildTrayIconPng,
   createPetManager,
 };

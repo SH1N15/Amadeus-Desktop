@@ -628,6 +628,7 @@ function createWindow(mode = 'theater', opts = {}) {
       setTimeout(() => {
         if (targetWin.isDestroyed() || currentMode !== 'pet' || !targetWin.isVisible()) return;
         if (petInputWin && !petInputWin.isDestroyed() && petInputWin.isVisible()) return;
+        if (petManager?.isShellYielding?.()) return;
         if (!config.load().ui.pet_always_on_top) return;
         if (petManager?.applyAlwaysOnTop) petManager.applyAlwaysOnTop(targetWin, true);
         else try { targetWin.setAlwaysOnTop(true, 'screen-saver', 0); } catch (_) {}

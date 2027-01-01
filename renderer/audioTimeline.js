@@ -51,24 +51,59 @@
     });
   }
 
+  function clampVol(v, fallback) {
+    const n = Number(v);
+    return Number.isFinite(n) ? Math.max(0, Math.min(1, n)) : fallback;
+  }
+
   function create(opts) {
     const o = opts || {};
     const onStart = typeof o.onStart === 'function' ? o.onStart : function () {};
     const onDone = typeof o.onDone === 'function' ? o.onDone : function () {};
     let ctx = o.context || null; // 默认首个 play 时创建；测试可注入 mock
     let session = null;
+    let volume = clampVol(o.volume, 1);
     // 音量分析器（口型停顿闸门用，非振幅驱动）：按 ctx 复用（WeakMap 防泄漏）
+    // masterGain 放在 analyser 之后，确保调低音量不影响口型同步采样
     const taps = new WeakMap();
     function getTap(context) {
       let tap = taps.get(context);
       if (!tap) {
         const analyser = context.createAnalyser();
         analyser.fftSize = 512;
-        analyser.connect(context.destination);
-        tap = { analyser, buf: new Uint8Array(analyser.fftSize) };
+        const master = typeof context.createGain === 'function' ? context.createGain() : null;
+        if (master) {
+          master.gain.value = volume;
+          analyser.connect(master);
+          master.connect(context.destination);
+        } else {
+          analyser.connect(context.destination);
+        }
+        tap = { analyser, master, buf: new Uint8Array(analyser.fftSize) };
         taps.set(context, tap);
       }
       return tap;
+    }
+
+    function setVolume(v) {
+      volume = clampVol(v, volume);
+      const tap = ctx ? taps.get(ctx) : null;
+      if (tap?.master?.gain) {
+        try {
+          if (typeof tap.master.gain.setTargetAtTime === 'function') {
+            tap.master.gain.setTargetAtTime(volume, ctx.currentTime, 0.015);
+          } else {
+            tap.master.gain.value = volume;
+          }
+        } catch (_) {
+          tap.master.gain.value = volume;
+        }
+      }
+      return volume;
+    }
+
+    function getVolume() {
+      return volume;
     }
 
     // 当前播放音频的音量（0~1，RMS）。无活动音频会话时返回 null。
@@ -190,7 +225,7 @@
       return done;
     }
 
-    return { play, clear, getLevel };
+    return { play, clear, getLevel, setVolume, getVolume };
   }
 
   global.AudioTimeline = { create };

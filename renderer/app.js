@@ -40,6 +40,7 @@
     stageAside: true,
     subtitleLang: 'zh',
     theatreMode: false,
+    voiceVolume: 1,
     ambientEnabled: true,
     ambientVolume: 0.35,
     ambientPreset: 'auto',
@@ -2194,6 +2195,12 @@
     appState.subtitleLang = $('cfgSubLang').value;
     syncSubtitleModeUi();
     appState.voiceEnabled = !(s.ui && s.ui.voice_enabled === false);
+    appState.voiceVolume = Number.isFinite(Number(s.ui?.voice_volume))
+      ? Math.max(0, Math.min(1, Number(s.ui.voice_volume))) : 1;
+    timeline.setVolume(appState.voiceVolume);
+    const voicePct = Math.round(appState.voiceVolume * 100);
+    if ($('voiceVolRange') && Number($('voiceVolRange').value) !== voicePct) $('voiceVolRange').value = String(voicePct);
+    if ($('voiceVolVal')) $('voiceVolVal').textContent = `${voicePct}%`;
     $('voiceToggleBtn').textContent = appState.voiceEnabled ? '语音：开' : '语音：关';
     $('voiceToggleBtn').classList.toggle('active', appState.voiceEnabled);
     appState.stageAside = !(s.ui && s.ui.stage_aside === false);
@@ -2557,6 +2564,14 @@
         if (window.AmbientAudio) window.AmbientAudio.setEnabled(appState.ambientEnabled);
         syncAmbientUi();
         saveUiPatch({ ambient_enabled: appState.ambientEnabled });
+      });
+    }
+    if ($('voiceVolRange')) {
+      $('voiceVolRange').addEventListener('input', (e) => {
+        appState.voiceVolume = Math.max(0, Math.min(1, Number(e.target.value) / 100));
+        timeline.setVolume(appState.voiceVolume);
+        if ($('voiceVolVal')) $('voiceVolVal').textContent = `${Math.round(appState.voiceVolume * 100)}%`;
+        saveAudioPatchDebounced({ voice_volume: appState.voiceVolume });
       });
     }
     if ($('ambientVolRange')) {

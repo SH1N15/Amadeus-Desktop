@@ -423,6 +423,13 @@
         </section>
         <section id="pref-voice" class="pref-page" hidden>
           <label class="switch-row">播放角色的声音<input type="checkbox" id="prefVoice"></label>
+          <div class="field">
+            <label for="voiceVolRange">语音音量</label>
+            <div class="audio-row">
+              <input id="voiceVolRange" class="vol-slider" type="range" min="0" max="100" value="100" aria-label="语音音量">
+              <span id="voiceVolVal" class="vol-val">100%</span>
+            </div>
+          </div>
           <label class="switch-row">说完自动结束录音<input type="checkbox" id="prefMicAutoStop" checked></label>
           <p class="hint">开启后开口说完停顿约 1.5 秒会自动识别并发送，也可再次按键提前结束。</p>
           <label class="switch-row">微旁白<input type="checkbox" id="prefAside"></label>

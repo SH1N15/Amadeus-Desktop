@@ -57,6 +57,7 @@ const DEFAULTS = {
     subtitle_size: 'standard', // small | standard | large
     subtitle_sync: 'sync', // sync | brief | instant
     voice_enabled: false,
+    voice_volume: 1.0,
     mic_auto_stop: true,
     stage_aside: true,
     link_cues: false,

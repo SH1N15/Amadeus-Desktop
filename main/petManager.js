@@ -6,7 +6,7 @@ const zlib = require('node:zlib');
 
 const PET_BASE_WIDTH = 260;
 const PET_BASE_HEIGHT = 360;
-const PET_DEFAULT_SCALE = 1.45;
+const PET_DEFAULT_SCALE = 1.31;
 const PET_SCALE_MIN = 0.35;
 const PET_SCALE_MAX = 5.0;
 const GAZE_RADIUS = 520;

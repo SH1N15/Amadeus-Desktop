@@ -1421,8 +1421,8 @@
         ? cap.windowInfo.label : '';
       const promptText = String(customPrompt || '').trim() || (
         winLabel
-          ? `（看看我的屏幕，我现在打开着「${winLabel}」）顺便用自然简洁的口吻评论或提醒我一下吧。`
-          : '（看看我现在正在看的屏幕）用自然简洁的口吻跟我聊聊你看到了什么吧。'
+          ? `（看看我的屏幕，我现在打开着「${winLabel}」）直接聊聊你看到的内容，自然发表感想或吐槽就行，不用套话催喝水休息。`
+          : '（看看我现在正在看的屏幕）直接聊聊你看到的内容，自然发表感想或吐槽就行，不用套话催喝水休息。'
       );
       await sendChat(promptText, null, false, { imageOverride: cap.image, desktopContext: winLabel });
     } catch (err) {
@@ -3007,14 +3007,14 @@
                   ? cap.windowInfo.label : '';
                 if (winLabel) lastProactiveWinLabel = winLabel;
                 const prompt = winLabel
-                  ? `（我一直在桌面旁陪着对方，刚看了眼对方此刻的屏幕画面，当前窗口是「${winLabel}」）结合你现在实际看到的最新画面，自然地说一两句简短的关心、感想或轻微吐槽吧，顺便提醒喝水或休息一下也可以。`
-                  : '（我一直在桌面旁陪着对方，刚看了眼对方此刻的屏幕画面）结合你现在实际看到的最新画面，自然地说一两句简短的关心、感想或轻微吐槽吧，顺便提醒喝水或休息一下也可以。';
+                  ? `（在桌面旁陪着对方，刚瞥了眼此刻的屏幕，当前窗口是「${winLabel}」）针对你实际看到的最新画面，自然地说一两句有意思的感想、吐槽或随口搭话吧，不要套话式反复催喝水或休息。`
+                  : '（在桌面旁陪着对方，刚瞥了眼此刻的屏幕）针对你实际看到的最新画面，自然地说一两句有意思的感想、吐槽或随口搭话吧，不要套话式反复催喝水或休息。';
                 sendChat(prompt, null, false, { proactive: true, imageOverride: cap.image, desktopContext: winLabel });
                 return;
               }
               if (cap?.skipped === 'sensitive') {
                 sendChat(
-                  '（在桌面上陪着对方又过了一阵子了；不要提屏幕或窗口内容）主动换个轻松自然的话题简短打个招呼，或者提醒对方喝口水、休息眼睛吧。',
+                  '（在桌面上陪着对方又过了一阵子了；不要提屏幕或窗口内容）随口换个轻松自然的话题搭一两句话，比如分享个突发奇想、聊聊当下的时间或随便吐槽点什么，不要每次都套话催喝水休息。',
                   null,
                   false,
                   { proactive: true, desktopContext: '' }
@@ -3029,8 +3029,8 @@
             const isFreshWindow = Boolean(winLabel && winLabel !== lastProactiveWinLabel);
             if (winLabel) lastProactiveWinLabel = winLabel;
             const prompt = isFreshWindow
-              ? `（我一直在桌面旁陪着对方，仅知道当前窗口标题是「${winLabel}」，并未截屏看到具体画面，严禁复述或假设还是之前旧截屏的画面内容）主动说一两句简短自然的关心或轻微吐槽吧，提醒喝水或休息一下也可以。`
-              : '（在桌面上陪着对方又过了一阵子了；不要重复提之前截屏里的旧画面，也不要反复念同一个窗口标题）主动换个轻松自然的话题简短打个招呼，或者提醒对方喝口水、活动一下肩颈、让眼睛休息一下吧。';
+              ? `（在桌面旁陪着对方，仅知道当前窗口标题是「${winLabel}」，并未截屏看到具体画面，严禁复述或假设还是之前旧截屏的画面内容）顺着这个场景自然随口搭一两句话或轻微吐槽吧，不要套话催喝水休息。`
+              : '（在桌面上陪着对方又过了一阵子了；不要重复提之前截屏里的旧画面，也不要反复念同一个窗口标题）随口换个轻松有趣的话题简短搭一两句话吧，不要每次都重复催喝水或休息。';
             sendChat(prompt, null, false, { proactive: true, desktopContext: isFreshWindow ? winLabel : '' });
           },
         });

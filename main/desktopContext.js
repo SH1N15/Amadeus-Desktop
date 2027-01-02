@@ -23,6 +23,14 @@ const SENSITIVE_PROCESS_RE = /(1password|bitwarden|keepass|enpass|lastpass|dashl
 
 const SENSITIVE_TITLE_RE = /(inprivate|incognito|private browsing|无痕|隐身|隐私浏览|银行|网银|支付|收银台|登录|登陆|注册|验证码|密码|密钥|钱包|私钥|助记词|password|passkey|sign[\s-]?in|log[\s-]?in|authenticate|2fa|otp|totp|api[\s-]?key|token|secret|wallet|metamask|binance|coinbase|alipay|wechat\s*pay|paypal|stripe|checkout)/i;
 
+function isSensitiveWindow(appName, rawTitle) {
+  const procLower = String(appName || '').trim().toLowerCase().replace(/\.exe$/i, '');
+  const title = String(rawTitle || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
+  if (procLower && SENSITIVE_PROCESS_RE.test(procLower)) return true;
+  if (title && SENSITIVE_TITLE_RE.test(title)) return true;
+  return false;
+}
+
 function sanitizeWindowContext(appName, rawTitle) {
   const proc = String(appName || '').trim();
   const title = String(rawTitle || '').replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').trim();
@@ -90,8 +98,8 @@ const PS_ACTIVE_WINDOW_SCRIPT = [
   '@{ app = $proc; title = $sb.ToString() } | ConvertTo-Json -Compress',
 ].join('\n');
 
-async function getActiveWindowInfo() {
-  if (process.platform !== 'win32') return null;
+async function inspectActiveWindow() {
+  if (process.platform !== 'win32') return { info: null, sensitive: false };
   try {
     const { stdout } = await execFileAsync(
       'powershell.exe',
@@ -99,24 +107,39 @@ async function getActiveWindowInfo() {
       { timeout: 3000, windowsHide: true, encoding: 'utf8' }
     );
     const trimmed = String(stdout || '').trim();
-    if (!trimmed) return null;
+    if (!trimmed) return { info: null, sensitive: false };
     const data = JSON.parse(trimmed);
-    return sanitizeWindowContext(data?.app, data?.title);
+    const sensitive = isSensitiveWindow(data?.app, data?.title);
+    return { info: sensitive ? null : sanitizeWindowContext(data?.app, data?.title), sensitive };
   } catch (_) {
-    return null;
+    return { info: null, sensitive: false };
   }
+}
+
+async function getActiveWindowInfo() {
+  const res = await inspectActiveWindow();
+  return res.info;
 }
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function captureScreenJpeg({ petWindow = null, extraWindows = [], maxWidth = 1280, maxHeight = 720, quality = 78 } = {}) {
+async function captureScreenJpeg({ petWindow = null, extraWindows = [], maxWidth = 1280, maxHeight = 720, quality = 78, skipIfSensitive = false } = {}) {
   const { desktopCapturer, screen } = require('electron');
   const cursor = screen.getCursorScreenPoint();
   const display = screen.getDisplayNearestPoint(cursor) || screen.getPrimaryDisplay();
 
-  // Kick off active-window inspection concurrently; use OS content protection (WDA_EXCLUDEFROMCAPTURE
-  // on Windows 10 2004+ / 11) so Kurisu stays 100% visible with zero flicker while omitted from capture.
-  const winInfoPromise = getActiveWindowInfo();
+  // For automatic proactive capture, inspect foreground window BEFORE touching the screen
+  // so password managers / banking / incognito windows are never captured.
+  let inspected = null;
+  let winInfoPromise = null;
+  if (skipIfSensitive) {
+    inspected = await inspectActiveWindow();
+    if (inspected.sensitive) {
+      return { image: null, windowInfo: null, skipped: 'sensitive' };
+    }
+  } else {
+    winInfoPromise = getActiveWindowInfo();
+  }
   const protectedWins = [petWindow, ...(Array.isArray(extraWindows) ? extraWindows : [])]
     .filter((w) => w && !w.isDestroyed() && w.isVisible() && typeof w.setContentProtection === 'function');
 
@@ -141,7 +164,7 @@ async function captureScreenJpeg({ petWindow = null, extraWindows = [], maxWidth
       }
     }
   }
-  const windowInfo = await winInfoPromise;
+  const windowInfo = inspected ? inspected.info : await winInfoPromise;
 
   if (!sources.length) {
     throw new Error('无法截取屏幕画面，请检查系统录屏权限');
@@ -174,7 +197,9 @@ async function captureScreenJpeg({ petWindow = null, extraWindows = [], maxWidth
 }
 
 module.exports = {
+  isSensitiveWindow,
   sanitizeWindowContext,
+  inspectActiveWindow,
   getActiveWindowInfo,
   captureScreenJpeg,
 };

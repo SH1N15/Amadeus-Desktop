@@ -2231,6 +2231,7 @@
     if ($('cfgPetTouch')) $('cfgPetTouch').checked = s.ui?.pet_touch_enabled !== false;
     if ($('cfgPetWindowAware')) $('cfgPetWindowAware').checked = s.ui?.pet_window_awareness !== false;
     if ($('cfgPetProactive')) $('cfgPetProactive').value = String([0, 30, 45, 60, 90].includes(Number(s.ui?.pet_proactive_minutes)) ? Number(s.ui.pet_proactive_minutes) : 45);
+    if ($('cfgPetProactiveVision')) $('cfgPetProactiveVision').checked = Boolean(s.ui?.pet_proactive_vision);
     syncShortcutLabels(s.ui);
   }
 
@@ -2343,6 +2344,7 @@
     $('cfgPetTouch')?.addEventListener('change', () => saveUiPatch({ pet_touch_enabled: $('cfgPetTouch').checked }));
     $('cfgPetWindowAware')?.addEventListener('change', () => saveUiPatch({ pet_window_awareness: $('cfgPetWindowAware').checked }));
     $('cfgPetProactive')?.addEventListener('change', () => saveUiPatch({ pet_proactive_minutes: Number($('cfgPetProactive').value) || 0 }));
+    $('cfgPetProactiveVision')?.addEventListener('change', () => saveUiPatch({ pet_proactive_vision: $('cfgPetProactiveVision').checked }));
 
     // 快捷键自定义录制
     const applyShortcutsPatch = async (patch, successMsg) => {
@@ -2997,6 +2999,29 @@
           onTouchLine: (reaction) => playTouchReaction(reaction),
           onProactive: async () => {
             if (!appState.settings?.deepseek?.has_key) return;
+            const wantVision = Boolean(appState.settings?.ui?.pet_proactive_vision);
+            if (wantVision && !visionBusy) {
+              const cap = await window.amadeus2.petCaptureScreen({ skipIfSensitive: true }).catch(() => null);
+              if (cap?.image) {
+                const winLabel = (appState.settings?.ui?.pet_window_awareness !== false && cap.windowInfo?.label)
+                  ? cap.windowInfo.label : '';
+                if (winLabel) lastProactiveWinLabel = winLabel;
+                const prompt = winLabel
+                  ? `（我一直在桌面旁陪着对方，刚看了眼对方此刻的屏幕画面，当前窗口是「${winLabel}」）结合你现在实际看到的最新画面，自然地说一两句简短的关心、感想或轻微吐槽吧，顺便提醒喝水或休息一下也可以。`
+                  : '（我一直在桌面旁陪着对方，刚看了眼对方此刻的屏幕画面）结合你现在实际看到的最新画面，自然地说一两句简短的关心、感想或轻微吐槽吧，顺便提醒喝水或休息一下也可以。';
+                sendChat(prompt, null, false, { proactive: true, imageOverride: cap.image, desktopContext: winLabel });
+                return;
+              }
+              if (cap?.skipped === 'sensitive') {
+                sendChat(
+                  '（在桌面上陪着对方又过了一阵子了；不要提屏幕或窗口内容）主动换个轻松自然的话题简短打个招呼，或者提醒对方喝口水、休息眼睛吧。',
+                  null,
+                  false,
+                  { proactive: true, desktopContext: '' }
+                );
+                return;
+              }
+            }
             let winLabel = '';
             if (appState.settings?.ui?.pet_window_awareness !== false) {
               try { winLabel = (await window.amadeus2.petActiveWindow())?.label || ''; } catch (_) {}

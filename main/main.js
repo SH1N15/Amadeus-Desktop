@@ -1003,9 +1003,10 @@ app.whenReady().then(async () => {
     return { ok: true, gazeGlobal: val };
   });
   handle('pet:active-window', () => desktopContext.getActiveWindowInfo());
-  handle('pet:capture-screen', () => desktopContext.captureScreenJpeg({
+  handle('pet:capture-screen', (_ev, opts) => desktopContext.captureScreenJpeg({
     petWindow: currentMode === 'pet' && win && !win.isDestroyed() ? win : null,
     extraWindows: petInputWin && !petInputWin.isDestroyed() ? [petInputWin] : [],
+    skipIfSensitive: Boolean(opts?.skipIfSensitive),
   }));
 
   ipcMain.on('pet:set-ignore-mouse', (event, ignore) => {

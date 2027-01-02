@@ -83,6 +83,7 @@ const DEFAULTS = {
     pet_gaze_global: true,
     pet_touch_enabled: true,
     pet_proactive_minutes: 45,
+    pet_proactive_vision: false,
     pet_window_awareness: true,
     pet_x: -1,
     pet_y: -1,

@@ -82,7 +82,7 @@ contextBridge.exposeInMainWorld('amadeus2', {
   petSetGazeGlobal: (flag) => ipcRenderer.invoke('pet:set-gaze-global', Boolean(flag)),
   petOpenContextMenu: () => ipcRenderer.invoke('pet:context-menu'),
   petToggleInput: (open) => ipcRenderer.invoke('pet:toggle-input', open),
-  petCaptureScreen: () => ipcRenderer.invoke('pet:capture-screen'),
+  petCaptureScreen: (opts) => ipcRenderer.invoke('pet:capture-screen', opts),
   petActiveWindow: () => ipcRenderer.invoke('pet:active-window'),
   petVoiceStatus: () => ipcRenderer.invoke('pet:voice-status'),
   petVoicePregenerate: () => ipcRenderer.invoke('pet:voice-pregenerate'),

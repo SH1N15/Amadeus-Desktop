@@ -4,7 +4,7 @@ const assert = require('node:assert/strict');
 const os = require('node:os');
 const fs = require('node:fs');
 const path = require('node:path');
-const { sanitizeWindowContext } = require('../main/desktopContext');
+const { sanitizeWindowContext, isSensitiveWindow } = require('../main/desktopContext');
 const { shouldAutoSearch, extractSearchQuery, extractWeatherCity, wmoWeatherLabel, parseBingRss } = require('../main/contextTools');
 const { decorateTextForFish } = require('../main/speechPlan');
 const { parseCombinedTranslation, isUntranslatedJa, isMisparsedAsideZh } = require('../main/translationParser');
@@ -29,6 +29,10 @@ const { ALL_REACTIONS, byId, classifyTouchZone, pickReaction } = require('../mai
 const { cacheKey, getCacheDir, inspectStatus } = require('../main/petVoices');
 
 test('desktop window privacy filter blocks sensitive apps, incognito, auth & redacts secrets', () => {
+  assert.equal(isSensitiveWindow('1Password', 'Vault'), true);
+  assert.equal(isSensitiveWindow('msedge', '登录 - 招商银行网银'), true);
+  assert.equal(isSensitiveWindow('chrome', 'InPrivate - Test'), true);
+  assert.equal(isSensitiveWindow('Game', 'Steins;Gate'), false);
   assert.equal(sanitizeWindowContext('1Password', 'Vault'), null);
   assert.equal(sanitizeWindowContext('Bitwarden', 'Logins'), null);
   assert.equal(sanitizeWindowContext('msedge', 'GitHub - InPrivate'), null);

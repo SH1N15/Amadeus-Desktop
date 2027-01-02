@@ -7,6 +7,7 @@ const path = require('node:path');
 const { sanitizeWindowContext } = require('../main/desktopContext');
 const { shouldAutoSearch, extractSearchQuery, extractWeatherCity, wmoWeatherLabel, parseBingRss } = require('../main/contextTools');
 const { decorateTextForFish } = require('../main/speechPlan');
+const { parseCombinedTranslation, isUntranslatedJa, isMisparsedAsideZh } = require('../main/translationParser');
 const {
   PET_BASE_WIDTH,
   PET_BASE_HEIGHT,
@@ -260,4 +261,26 @@ test('isCursorInShellZone yields topmost on taskbar edge and popped-up tray area
   assert.equal(isCursorInShellZone({ x: 1520, y: 1040 }, bounds, autoHideWorkArea, false), true);
   assert.equal(isCursorInShellZone({ x: 1520, y: 800 }, bounds, autoHideWorkArea, true), true);
   assert.equal(isCursorInShellZone({ x: 900, y: 400 }, bounds, autoHideWorkArea, true), false);
+});
+
+test('parseCombinedTranslation filters Japanese echoes, supports markdown labels, and keeps ¦ dialogue out of asideZh', () => {
+  const spokenJa = 'まず名前の整理からいきましょうか。¦アガメムノンはミュケナイの王よ。';
+  const asideJa = '本を閉じて、机の上で指を組む';
+
+  // Case 1: Model echoes Japanese on line 1, then outputs Chinese dialogue + aside without labels
+  const echoed = `${spokenJa}\n先把名字理一理吧。¦阿伽门农是迈锡尼之王。\n合上书，在桌上把手指交叉握在一起。`;
+  const r1 = parseCombinedTranslation(echoed, spokenJa, asideJa);
+  assert.equal(r1.zh, '先把名字理一理吧。¦阿伽门农是迈锡尼之王。');
+  assert.equal(r1.asideZh, '合上书，在桌上把手指交叉握在一起。');
+
+  // Case 2: Model uses Markdown bold prefixes
+  const md = '**台词**：先把名字理一理吧。¦阿伽门农是迈锡尼之王。\n**旁白**：合上书，在桌上把手指交叉握在一起。';
+  const r2 = parseCombinedTranslation(md, spokenJa, asideJa);
+  assert.equal(r2.zh, '先把名字理一理吧。¦阿伽门农是迈锡尼之王。');
+  assert.equal(r2.asideZh, '合上书，在桌上把手指交叉握在一起。');
+
+  // Case 3: Untranslated Japanese detection does not false-positive on Chinese with katakana names
+  assert.equal(isUntranslatedJa(spokenJa, spokenJa), true);
+  assert.equal(isUntranslatedJa('好啦，クリス知道了。', spokenJa), false);
+  assert.equal(isMisparsedAsideZh('先把名字理一理吧。¦阿伽门农是迈锡尼之王。', asideJa, spokenJa), true);
 });

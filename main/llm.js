@@ -4,6 +4,13 @@ const { net } = require('electron');
 const sse = require('./sse');
 const memoryExtraction = require('./memoryExtraction');
 const { load: loadSettings } = require('./config');
+const {
+  normalizeAsidePerson,
+  isUntranslatedJa,
+  parseCombinedTranslation,
+  isLikelyTruncatedZh,
+  isMisparsedAsideZh,
+} = require('./translationParser');
 
 const CALL_TIMEOUT = 45000;
 const STREAM_TIMEOUT = 180000;
@@ -236,23 +243,6 @@ async function withRetry(fn, attempts = 2, baseDelayMs = 500, signal = null) {
   throw lastErr;
 }
 
-// 统一将微旁白里偶发残留的第三人称“他”归一为第一人称“我”，保持面对面沉浸视角
-function normalizeAsidePerson(text) {
-  let s = String(text || '').trim().replace(/^[（(]+|[）)]+$/g, '').trim();
-  if (!s) return '';
-  s = s
-    .replace(/(朝|向|对|望向|看向|盯着|瞄向|瞥向|贴近|靠近|挨近|凑近|转向|迎着|顺着|避开|躲开|接过|递给|推给|递到|推到|塞给|塞进|抓着|拉着|扯着|挽着|靠在|偎在|抵在|落在|停在|回到|放在|搭在|拍了拍|戳了戳|拽了拽|瞥了|看了|望了|瞄了|瞪了|盯了)他/g, '$1我')
-    .replace(/在他(身旁|身边|面前|眼前|耳边|手边|肩头|怀里|眼里|脸上|手心|指尖)/g, '在我$1')
-    .replace(/离他/g, '离我')
-    .replace(/被他/g, '被我')
-    .replace(/和他/g, '和我')
-    .replace(/替他/g, '替我')
-    .replace(/替她/g, '替自己')
-    .replace(/他的/g, '我的')
-    .replace(/^她(?=[，,、\s]|微|轻|悄|默|垂|抬|偏|侧|抿|眨|咬|低|缓|把|将|指|唇|眼|眉|耳|颊|肩|手)/, '');
-  return s;
-}
-
 const ANTI_AI_TRANS_RULE = '严禁使用生硬的AI套话与日式直译腔（禁止“把被……的……”“稍微……也别想”等机械倒装与字面硬译，禁止“稳稳接住”“温柔地接住”“全部接住”“到此为止”“某种意义上”“毫无保留”“仿佛……一般”“空气中弥漫着”“嘴角勾起一抹弧度”“眼里闪烁着”等），一律按真实中文母语者的口语习惯意译重构。';
 
 function translationStyle(text) {
@@ -260,36 +250,8 @@ function translationStyle(text) {
     (text.includes('¦') ? '日语台词里的 ¦ 是字幕分句标记。请原样保留每个 ¦，各段对应翻译，不能跨界合并。' : '');
 }
 
-function parseCombinedTranslation(raw) {
-  const text = String(raw || '').trim();
-  if (!text) return { zh: '', asideZh: '' };
-  const lineMatch = text.match(/(?:^|\n)\s*台词[：:]\s*([\s\S]*?)(?=(?:\n\s*旁白[：:])|$)/);
-  const asideMatch = text.match(/(?:^|\n)\s*旁白[：:]\s*([\s\S]*?)(?=(?:\n\s*台词[：:])|$)/);
-  if (lineMatch || asideMatch) {
-    const zh = lineMatch ? lineMatch[1].replace(/\s*\n+\s*/g, ' ').trim().replace(/^["「『]+|["」』]+$/g, '').trim() : '';
-    const asideZh = asideMatch ? normalizeAsidePerson(asideMatch[1].replace(/\s*\n+\s*/g, ' ').trim()) : '';
-    return { zh, asideZh };
-  }
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  if (lines.length >= 2) {
-    return {
-      zh: lines[0].replace(/^台词[：:]\s*/, '').replace(/^["「『]+|["」』]+$/g, '').trim(),
-      asideZh: normalizeAsidePerson(lines.slice(1).join(' ').replace(/^旁白[：:]\s*/, '')),
-    };
-  }
-  return { zh: text.replace(/^台词[：:]\s*/, '').trim(), asideZh: '' };
-}
-
 function isLengthTruncatedError(err) {
   return Boolean(err && /incomplete:\s*length/i.test(String(err.message || err)));
-}
-
-function isLikelyTruncatedZh(zh, originalJa) {
-  const s = String(zh || '').trim();
-  if (!s) return true;
-  // 若译文停在未闭合的逗号/顿号/冒号/分号，且原文并非以停顿符号收尾，判定为半句截断
-  if (/[，,、：:；;]$/.test(s) && !/[、，,：:；;]$/.test(String(originalJa || '').trim())) return true;
-  return false;
 }
 
 async function translateToZh(text, signal, onPartial, context = '', extraOpts = {}) {
@@ -315,7 +277,8 @@ async function translateToZh(text, signal, onPartial, context = '', extraOpts = 
         onReset: () => { buf = ''; if (onPartial) onPartial(''); },
       }, budgetSignal, onPartial ? (d) => {
         buf += d;
-        onPartial(buf.trim());
+        const cur = buf.trim();
+        if (!isUntranslatedJa(cur, text)) onPartial(cur);
       } : null);
     },
     2,
@@ -421,7 +384,7 @@ async function translateReplyToZh(spokenJa, asideJa, signal, onPartial, context 
         onReset: () => { buf = ''; if (onPartial) onPartial({ zh: '', asideZh: '' }); },
       }, budgetSignal, onPartial ? (d) => {
         buf += d;
-        const parsed = parseCombinedTranslation(buf);
+        const parsed = parseCombinedTranslation(buf, cleanSpoken, cleanAside);
         if (parsed.zh || parsed.asideZh) onPartial(parsed);
       } : null);
     },
@@ -440,7 +403,14 @@ async function translateReplyToZh(spokenJa, asideJa, signal, onPartial, context 
       throw err;
     }
   }
-  const parsed = parseCombinedTranslation(raw);
+  const parsed = parseCombinedTranslation(raw, cleanSpoken, cleanAside);
+  if (isMisparsedAsideZh(parsed.asideZh, cleanAside, cleanSpoken)) {
+    // 若中文台词误落进旁白而台词为空，直接抢救回台词字段
+    if (!parsed.zh && parsed.asideZh && !isUntranslatedJa(parsed.asideZh, cleanSpoken) && cleanSpoken.includes('¦') && parsed.asideZh.includes('¦')) {
+      parsed.zh = parsed.asideZh;
+    }
+    parsed.asideZh = '';
+  }
   if (isLikelyTruncatedZh(parsed.zh, cleanSpoken)) {
     parsed.zh = '';
     if (onPartial) onPartial({ ...parsed });
@@ -457,7 +427,7 @@ async function translateReplyToZh(spokenJa, asideJa, signal, onPartial, context 
       } catch (_) { /* 保留已译旁白，台词回退日文。 */ }
     }
   }
-  if (isLikelyTruncatedZh(parsed.asideZh, cleanAside)) parsed.asideZh = '';
+  if (isMisparsedAsideZh(parsed.asideZh, cleanAside, cleanSpoken)) parsed.asideZh = '';
   if (!budgetSignal.aborted && cleanAside && !parsed.asideZh) {
     // A separate aside retry must not delay usable dialogue.
     if (parsed.zh && onPartial) onPartial({ zh: parsed.zh, asideZh: '', speechComplete: true });
@@ -510,4 +480,4 @@ function vision(messages, officialKey, signal) {
   return completeWith(provider, messages, { timeoutMs: 35000, effort: 'low', temperature: 0.1 }, signal);
 }
 
-module.exports = { canCollect, episodeWriter, collectEpisode, vision, complete, chatStream, translateToZh, translateAsideToZh, translateReplyToZh, normalizeAsidePerson, summarizeMemory, tidyMemory, recapSession, contentText };
+module.exports = { canCollect, episodeWriter, collectEpisode, vision, complete, chatStream, translateToZh, translateAsideToZh, translateReplyToZh, parseCombinedTranslation, isUntranslatedJa, isMisparsedAsideZh, normalizeAsidePerson, summarizeMemory, tidyMemory, recapSession, contentText };
